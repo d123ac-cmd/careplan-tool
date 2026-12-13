@@ -9,6 +9,14 @@
 <meta name="apple-mobile-web-app-title" content="ケアプランツール">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="manifest" href="manifest.webmanifest">
+<script>
+/* 一度開けば、電波がなくても使えるようにする（ツール本体だけを端末に保存。入力データは送らない） */
+window.cpOffline={state:'none'};
+if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost')){
+  window.cpOffline.state='wait';
+  navigator.serviceWorker.register('sw.js',{scope:'./'}).then(r=>{window.cpOffline.reg=r}).catch(e=>{window.cpOffline.state='error';window.cpOffline.error=String(e&&e.message||e)});
+}
+</script>
 
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='12' fill='%232f7a6b'/%3E%3Cpath d='M10 23 24 12l14 11v13a2 2 0 0 1-2 2H12a2 2 0 0 1-2-2z' fill='%23fff'/%3E%3Cpath d='M24 34s-6.5-4-6.5-8.4a3.5 3.5 0 0 1 6.5-1.8 3.5 3.5 0 0 1 6.5 1.8C30.5 30 24 34 24 34z' fill='%23d9823b'/%3E%3C/svg%3E">
 <style>
@@ -12075,6 +12083,23 @@ chip.addEventListener('click',async()=>{
   const r=await dialog(`<p><b>この端末に一時保存しています</b>（最終 ${lastAt?hhmm(lastAt):'－'}）</p><small>ページが閉じたり読み込み直されたりしても、開き直すと続きから再開できます。「保存」ボタンで保存ファイルを作ると、一時保存は自動で消えます。<br>共用の端末で、ほかの人に見られたくないときは削除してください（画面の入力内容はそのまま残ります）。</small>`,[['閉じる','close','primary'],['一時保存を削除して止める','del','secondary']]);
   if(r==='del'){try{await delDraft()}catch(e){}paused=true;last=null;lastAt=null;badge();try{showToast('一時保存を削除しました。この画面では一時保存を止めています。')}catch(e){}}});
 
+/* Web版のみ：オフラインで使える準備ができたかを表示 */
+(function(){const o=window.cpOffline;if(!o||o.state==='none'||!navigator.serviceWorker)return;
+  const b=document.createElement('button');b.type='button';b.className='as-chip off';if(act)act.prepend(b);
+  let st='wait',ver='',tries=0;
+  const show=()=>{if(!navigator.onLine&&st==='ok'){b.className='as-chip';b.textContent='オフラインで使用中';return}
+    b.className='as-chip'+(st==='ok'?'':' off');b.textContent=st==='ok'?'オフラインOK':st==='error'?'オフライン不可':'オフライン準備中…'};
+  navigator.serviceWorker.addEventListener('message',e=>{if(e.data&&e.data.type==='cp-offline'){st=e.data.ok?'ok':'wait';ver=e.data.ver||'';show()}});
+  const check=()=>{if(o.state==='error'){st='error';show();return}
+    navigator.serviceWorker.ready.then(r=>{const w=navigator.serviceWorker.controller||r.active;if(w)w.postMessage('status')}).catch(()=>{})};
+  const t=setInterval(()=>{if(st==='ok'||++tries>60){clearInterval(t);if(st!=='ok'&&st!=='error'){st='error';o.error=o.error||'準備が完了しませんでした';show()}return}check()},2000);
+  check();show();addEventListener('online',show);addEventListener('offline',show);
+  b.addEventListener('click',()=>dialog(st==='ok'
+    ?`<p><b>この端末で、電波がなくても使える準備ができています。</b></p><small>確かめるときは、機内モードにしてから、このページを閉じて開き直してください。<br>ホーム画面のアイコンから使う場合は、そのアイコンから一度ネットにつながった状態で開き、この「オフラインOK」が出ることを確かめてください（Safariとホーム画面のアイコンは、別々に準備されることがあります）。${ver?'<br>版：'+E(ver):''}</small>`
+    :st==='error'?`<p><b>この端末では、電波がない場所で使う準備ができませんでした。</b></p><small>${E(o.error||'')}<br>Safariのプライベートブラウズでは使えません。通常のタブで開いてください。</small>`
+    :`<p><b>電波がなくても使えるように準備しています。</b></p><small>ネットにつながった状態で、表示が「オフラインOK」になるまでお待ちください（数秒〜1分ほど）。</small>`,[['閉じる','x','primary']]));
+})();
+
 /* 起動時：一時保存が残っていれば再開するか聞く */
 async function start(){let d=null;try{d=await getDraft()}catch(e){}
   if(d&&Array.isArray(d.users)&&d.users.length&&!(state.users&&state.users.length)){
@@ -12173,9 +12198,5 @@ h2,h3{color:var(--heading)}
 }
 
 </style>
-<script>
-/* 一度開けば、電波がなくても使えるようにする（ツール本体だけを端末に保存。入力データは送らない） */
-if('serviceWorker' in navigator&&location.protocol==='https:'){window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(e=>console.warn(e)))}
-</script>
 </body>
 </html>

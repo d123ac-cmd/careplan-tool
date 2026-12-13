@@ -1,16 +1,56 @@
-/* ケアプランツール：オフライン用（版 20261213105908）
+/* ケアプランツール：オフライン用（版 20261213111028）
    ツール本体のファイルだけを端末に保存する。入力した利用者のデータには一切触れない。
-   ネットにつながるときは最新版を取りに行き、つながらないときは保存した版で動く。 */
-const CACHE='careplan-tool-20261213105908';
+   開くときは端末に保存した版をすぐに表示し（電波がなくても開ける）、
+   ネットにつながっていれば裏で最新版を取り込んで、次に開いたときから新しい版になる。 */
+const CACHE='careplan-tool-20261213111028';
 const FILES=['./','./index.html','./manifest.webmanifest','./apple-touch-icon.png','./icon-192.png','./icon-512.png'];
-self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILES)).then(()=>self.skipWaiting()))});
-self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim()))});
+const SHELL='./index.html';
+
+self.addEventListener('install',e=>{
+  e.waitUntil((async()=>{
+    const c=await caches.open(CACHE);
+    /* ブラウザの一時キャッシュを通さず、サーバーから直接取ってくる */
+    await c.addAll(FILES.map(u=>new Request(u,{cache:'reload'})));
+    await self.skipWaiting();
+  })());
+});
+self.addEventListener('activate',e=>{
+  e.waitUntil((async()=>{
+    for(const k of await caches.keys())if(k.startsWith('careplan-tool-')&&k!==CACHE)await caches.delete(k);
+    await self.clients.claim();
+  })());
+});
+
+async function refresh(req,key){
+  try{const res=await fetch(req,{cache:'no-store'});if(res&&res.ok){const c=await caches.open(CACHE);await c.put(key||req,res.clone())}return res}
+  catch(err){return null}
+}
 self.addEventListener('fetch',e=>{
-  const r=e.request;if(r.method!=='GET'||new URL(r.url).origin!==location.origin)return;
-  /* 電波が弱いときに待たされないよう、4秒で端末の版に切り替える */
+  const r=e.request;
+  if(r.method!=='GET')return;
+  const url=new URL(r.url);
+  if(url.origin!==location.origin)return;
+  /* ページを開くとき：端末の版を先に出す（電波がなくても開ける） */
+  if(r.mode==='navigate'){
+    e.respondWith((async()=>{
+      const c=await caches.open(CACHE);
+      const hit=(await c.match(SHELL))||(await c.match('./'));
+      if(hit){e.waitUntil(refresh(new Request(SHELL),SHELL));return hit}
+      return (await refresh(r))||new Response('<!doctype html><meta charset="utf-8"><p style="font:16px sans-serif;padding:24px">ネットにつながっていません。一度ネットにつながった状態で開くと、次からは電波がなくても使えます。</p>',{headers:{'Content-Type':'text/html; charset=utf-8'}});
+    })());
+    return;
+  }
+  /* アイコンなど：端末にあればそれを使う */
   e.respondWith((async()=>{
-    try{const res=await Promise.race([fetch(r),new Promise((_,no)=>setTimeout(no,4000))]);
-      if(res&&res.ok){const c=res.clone();caches.open(CACHE).then(x=>x.put(r,c))}return res}
-    catch(err){return (await caches.match(r,{ignoreSearch:true}))||(await caches.match('./index.html'))||Response.error()}
+    const hit=await caches.match(r,{ignoreSearch:true});
+    if(hit)return hit;
+    return (await refresh(r))||Response.error();
+  })());
+});
+/* 画面から「準備できたか」を確かめるための返事 */
+self.addEventListener('message',e=>{
+  if(e.data==='status')e.waitUntil((async()=>{
+    const c=await caches.open(CACHE);const ok=!!(await c.match(SHELL));
+    e.source&&e.source.postMessage({type:'cp-offline',ok,ver:'20261213111028'});
   })());
 });
