@@ -11776,9 +11776,9 @@ function hdr1(c,ui){const b=selectedAssessment().basic||{},p=planInfo(c),lv=half
   const items=[['利用者名',E(b.name||'')+'　殿',b.name||''],['生年月日',E(wa(b.birthDate))+(ag!==''?`（${ag}歳）`:''),wa(b.birthDate)],['住所',E(b.address||''),b.address||''],['居宅サービス計画作成者氏名',E(p.planner),p.planner],
     ['居宅介護支援事業者・事業所名及び所在地',E(p.office),p.office,1],['計画作成（変更）日',E(wa(p.createDate)),wa(p.createDate)],['初回居宅サービス計画作成日',E(wa(p.firstDate)),wa(p.firstDate)],['認定日',E(wa(b.certDate)),wa(b.certDate)],
     ['認定の有効期間',E(wa(b.certStart))+'〜'+E(wa(b.certEnd)),(b.certStart||b.certEnd)?wa(b.certStart)+'〜'+wa(b.certEnd):''],['要介護状態区分',m||!lv?'要介護 '+MK(['1','2','3','4','5'],m?m[1]:''):E(lv),lv,1]];
-  return `<div class="cp-hdr" id="cpHdr">${items.map(([l,h,t,full])=>`<div${full?' style="grid-column:1/-1"':''}><span>${l}</span>${h}${ui?CB(`data-cp-txt="${E(t)}"`,l):''}</div>`).join('')}</div>`}
+  return `<div class="cp-hdr" id="cpHdr">${items.map(([l,h,t,full])=>`<div${full?' style="grid-column:1/-1"':''}><span>${l}</span>${h}</div>`).join('')}</div>`}
 const h4sub=c=>{const p=planInfo(c);return `作成年月日　${E(wa(p.createDate))}　　${MK(['初回','紹介','継続'],p.status)}　　${MK(['認定済','申請中'],p.certState)}`};
-const ce=(c,p,ui)=>{const v=G(c,p)??'';return ui?`<div class="ce" contenteditable="plaintext-only" data-cpp="${p}">${E(v)}</div>${CB(`data-cp-cpy="${p}"`)}`:E(v).replace(/\n/g,'<br>')};
+const ce=(c,p,ui)=>{const v=G(c,p)??'';return ui?`<div class="ce" contenteditable="plaintext-only" data-cpp="${p}">${E(v)}</div>${/(\.need|\.longGoal|\.goal|\.content|\.type|\.freq)$/.test(p)?CB(`data-cp-cpy="${p}"`):''}`:E(v).replace(/\n/g,'<br>')};
 function t2Rows(c,ui){let h='';
   c.t2.forEach((n,ni)=>{const N=n.shorts.reduce((x,s)=>x+s.services.length,0);
     n.shorts.forEach((s,si)=>{const M=s.services.length;
@@ -11795,7 +11795,7 @@ function rPlan(c){if(!c.sumOk)return `<div class="cp-lock"><h3>課題整理総�
   ${rFixed(c)}
   ${aiBox('plan')}
   <div class="cp-paper"><h4>第1表　居宅サービス計画書（1）<small id="cpH4">${h4sub(c)}</small></h4>${hdr1(c,true)}
-  <table class="cp-t1"><tr><th>利用者及び家族の生活に対する意向を踏まえた課題分析の結果${CB('data-cp-cpy="t1.analysis"','利用者及び家族の生活に対する意向を踏まえた課題分析の結果')}</th><td>${ctl('t1.analysis','ta')}</td></tr><tr><th>介護認定審査会の意見及びサービスの種類の指定${CB('data-cp-cpy="t1.council"','介護認定審査会の意見及びサービスの種類の指定')}</th><td>${ctl('t1.council','ta')}</td></tr><tr><th>総合的な援助の方針${CB('data-cp-cpy="t1.policy"','総合的な援助の方針')}</th><td>${ctl('t1.policy','ta')}</td></tr><tr><th>生活援助中心型の算定理由${CB('data-cp-cpy="t1.reason"','生活援助中心型の算定理由')}</th><td>${ctl('t1.reason','sel',['1','2','3'])}<small>1:一人暮らし　2:家族等が障害、疾病等　3:その他（下欄に理由）</small><div style="margin-top:6px">${ctl('t1.reasonOther')}</div></td></tr></table></div>
+  <table class="cp-t1"><tr><th>利用者及び家族の生活に対する意向を踏まえた課題分析の結果${CB('data-cp-cpy="t1.analysis"','利用者及び家族の生活に対する意向を踏まえた課題分析の結果')}</th><td>${ctl('t1.analysis','ta')}</td></tr><tr><th>介護認定審査会の意見及びサービスの種類の指定</th><td>${ctl('t1.council','ta')}</td></tr><tr><th>総合的な援助の方針${CB('data-cp-cpy="t1.policy"','総合的な援助の方針')}</th><td>${ctl('t1.policy','ta')}</td></tr><tr><th>生活援助中心型の算定理由</th><td>${ctl('t1.reason','sel',['1','2','3'])}<small>1:一人暮らし　2:家族等が障害、疾病等　3:その他（下欄に理由）</small><div style="margin-top:6px">${ctl('t1.reasonOther')}</div></td></tr></table></div>
   <div class="cp-paper"><h4>第2表　居宅サービス計画書（2）<small>利用者名　${E(selectedAssessment().basic?.name||'')}　殿</small></h4>
   <div class="cp-scroll"><table class="cp-t2">${T2H}<tbody id="cpT2body">${t2Rows(c,true)||'<tr><td colspan="11">まだ作成されていません。AIの回答を反映するか、下のボタンでニーズを追加してください。</td></tr>'}</tbody></table></div>
   <p style="font-size:13px;margin:8px 0 0">※1「保険給付の対象となるかどうかの区分」について、保険給付対象内サービスについては○印を付す。<br>※2「当該サービス提供を行う事業所」について記入する。</p>
