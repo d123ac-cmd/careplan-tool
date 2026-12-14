@@ -12185,6 +12185,11 @@ try{render()}catch(e){console.warn(e)}
 .iv-modal-box tr.ng td{color:#9aa4a1}
 .iv-modal-box .iv-btn{min-height:44px;padding:0 16px;border-radius:12px;font-weight:800;font-size:15px;border:1px solid var(--primary,#2f7a6b);background:var(--primary,#2f7a6b);color:#fff;box-shadow:none;transform:none}
 .iv-modal-box .iv-btn.sub{background:#fff;color:var(--primary-dark,#22604f)}
+#ivDock .iv-file{margin:10px 0;padding:10px;border:1px dashed #b9d3c9;border-radius:12px;background:#f8fbf9}
+#ivDock .iv-file b{font-size:14px}
+#ivDock .iv-prog{height:10px;border-radius:999px;background:#e3eee9;overflow:hidden;margin:6px 0 4px}
+#ivDock .iv-prog i{display:block;height:100%;background:var(--primary,#2f7a6b);width:0;transition:width .4s}
+#ivDock .iv-ptext{font-size:13px;color:#33413e}
 @media print{#ivDock,#ivMini,.iv-open-btn{display:none!important}}
 </style>
 <script id="interview-addon">
@@ -12235,6 +12240,87 @@ const recording=()=>want;
 function elapsedText(){const ms=elapsed+(started?Date.now()-started:0),s=Math.floor(ms/1000);return `${Math.floor(s/60)}:${pad(s%60)}`}
 function updState(){const st=document.getElementById('ivState');if(st){st.textContent=recording()?'録音中 '+elapsedText():(elapsed?'停止中 '+elapsedText():'');st.classList.toggle('on',recording())}
   const mini=document.getElementById('ivMini');if(mini){mini.textContent=recording()?'● 聞き取り中 '+elapsedText():'🎙 聞き取り';mini.classList.toggle('on',recording())}}
+
+/* ---- 録音ファイル（ボイスメモなど）を、この端末の中で文字にする ----
+   音声認識：Whisper（OpenAI、MITライセンス）を transformers.js で動かす。
+   最初の1回だけ認識用のデータ（WebGPUが使えると約600MB、使えないと約250MB）をダウンロードし、ブラウザに保存する。音声そのものは外へ送らない。 */
+const TJS='https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1';
+const MODEL='onnx-community/whisper-small';
+const WORKER=`
+import {pipeline,env} from '${TJS}';
+env.allowLocalModels=false;
+let asr=null,dev='';
+async function load(){
+  const files={};const prog=p=>{if(p.status==='progress'&&p.file){files[p.file]={l:p.loaded||0,t:p.total||0};let l=0,t=0;for(const k in files){l+=files[k].l;t+=files[k].t}self.postMessage({type:'dl',l,t})}};
+  let ad=null;try{ad=self.navigator.gpu?await self.navigator.gpu.requestAdapter():null}catch(e){}
+  if(ad&&!self.__noGpu){
+    try{asr=await pipeline('automatic-speech-recognition','${MODEL}',{device:'webgpu',dtype:{encoder_model:'fp32',decoder_model_merged:'q4'},progress_callback:prog});dev='webgpu';return}catch(e){asr=null}}
+  asr=await pipeline('automatic-speech-recognition','${MODEL}',{device:'wasm',dtype:'q8',progress_callback:prog});dev='wasm'}
+self.onmessage=async e=>{const m=e.data;
+  try{
+    if(m.type==='load'){if(!asr)await load();self.postMessage({type:'ready',dev});return}
+    if(m.type==='run'){const out=await asr(m.audio,{language:'japanese',task:'transcribe'});self.postMessage({type:'text',id:m.id,text:(out&&out.text)||''})}
+  }catch(err){self.postMessage({type:'error',message:String(err&&err.message||err)})}};
+`;
+let fw=null,fwReady=null,fjob=null;
+function fworker(){if(fw)return fw;fw=new Worker(URL.createObjectURL(new Blob([WORKER],{type:'text/javascript'})),{type:'module'});
+  fw.onerror=e=>{if(fjob&&fjob.reject)fjob.reject(new Error(e.message||'読み込みに失敗しました'))};return fw}
+function wcall(msg,transfer){return new Promise((res,rej)=>{const w=fworker();fjob={reject:rej};
+  w.onmessage=e=>{const d=e.data;if(d.type==='dl'){fileProg({dl:d})}else if(d.type==='error'){rej(new Error(d.message))}else{res(d)}};
+  w.postMessage(msg,transfer||[])})}
+let fstate=null; /* {name, phase:'prep'|'dl'|'run', done, total, dl:{l,t}, cancel} */
+function fileProg(p){if(fstate)Object.assign(fstate,p);const el=document.getElementById('ivFileProg');if(el)el.innerHTML=fileProgHtml()}
+const mmss=s=>`${Math.floor(s/60)}:${pad(Math.floor(s%60))}`;
+function fileProgHtml(){if(!fstate)return '';const f=fstate;let pct=0,txt='';
+  if(f.phase==='prep'){txt='音声ファイルを読み込んでいます…'}
+  else if(f.phase==='dl'){const l=f.dl?f.dl.l:0,t=f.dl?f.dl.t:0;pct=t?l/t*100:0;txt=`音声認識の準備（初回のみダウンロード）${t?`${Math.round(l/1e6)} / ${Math.round(t/1e6)} MB`:'…'}`}
+  else if(f.phase==='run'){pct=f.total?f.done/f.total*100:0;const el=(Date.now()-f.t0)/1000,rest=f.done>0?el/f.done*(f.total-f.done):0;
+    txt=`文字にしています ${mmss(f.done)} / ${mmss(f.total)}${f.done>0?`（残り約${Math.max(1,Math.round(rest/60))}分）`:''}`}
+  return `<b>📁 ${E(f.name)}</b><div class="iv-prog"><i style="width:${pct.toFixed(1)}%"></i></div><div class="iv-row" style="margin:0"><span class="iv-ptext" style="flex:1">${E(txt)}</span><button type="button" class="iv-btn sub" data-iv="fcancel" style="min-height:36px">中止</button></div>`}
+async function decodeFile(file){const buf=await file.arrayBuffer();const AC=window.AudioContext||window.webkitAudioContext;let ctx;
+  try{ctx=new AC({sampleRate:16000})}catch(e){ctx=new AC()}
+  const ab=await new Promise((res,rej)=>{const p=ctx.decodeAudioData(buf,res,rej);if(p&&p.then)p.then(res,rej)});try{ctx.close()}catch(e){}
+  let ch=ab.getChannelData(0);if(ab.numberOfChannels>1){const c2=ab.getChannelData(1),m=new Float32Array(ch.length);for(let i=0;i<ch.length;i++)m[i]=(ch[i]+c2[i])/2;ch=m}
+  if(ab.sampleRate===16000)return ch;
+  /* 16kHz に変換 */
+  const off=new OfflineAudioContext(1,Math.ceil(ab.duration*16000),16000);const src=off.createBufferSource();const b2=off.createBuffer(1,ch.length,ab.sampleRate);b2.copyToChannel(ch,0);src.buffer=b2;src.connect(off.destination);src.start();
+  return (await off.startRendering()).getChannelData(0)}
+/* Whisperは1回に30秒まで。28秒以内で、いちばん静かな所（言葉の切れ目）で区切る */
+function splitAudio(x){const SR16=16000,out=[];let s=0;const N=x.length;
+  while(s<N){let e=Math.min(N,s+28*SR16);if(e<N){let best=e,bv=Infinity;for(let p=e-10*SR16;p<e-1600;p+=800){let v=0;for(let i=p;i<p+1600;i++)v+=x[i]*x[i];if(v<bv){bv=v;best=p+800}}e=best}out.push([s,e]);s=e}return out}
+const rms=(x,s,e)=>{let v=0;for(let i=s;i<e;i+=4)v+=x[i]*x[i];return Math.sqrt(v/((e-s)/4||1))};
+const HALLU=/(ご視聴ありがとうございました|チャンネル登録|字幕は|by H\.|おやすみなさい。$)/;
+function cleanText(t){t=String(t||'').replace(/\s+/g,' ').trim();if(!t||HALLU.test(t)&&t.length<30)return '';
+  /* 同じ言葉の繰り返し（無音部分の誤認識）を短くする */
+  return t.replace(/(.{2,20}?)\1{3,}/g,'$1')}
+async function transcribeFile(file){
+  const a=selectedAssessment();if(!a)return;
+  if(!window.Worker||!(window.AudioContext||window.webkitAudioContext)){msg('このブラウザでは録音ファイルの文字起こしができません。MacのChromeかSafariの新しい版で開いてください。');return}
+  let firstTime=true;try{firstTime=!localStorage.getItem('iv-model-ready')||!('caches' in window)}catch(e){}
+  if(firstTime&&!(await ask(`録音ファイルを、この${/Mac/.test(navigator.platform)?'Mac':'端末'}の中で文字にします。\n\n・初回だけ、音声認識用のデータ（約250〜600MB）をダウンロードします。Wi-Fiにつながった状態で行ってください。2回目からはダウンロードしません。\n・音声はこの端末の中だけで処理し、外部には送りません。\n・時間の目安：録音1時間あたり、新しいMacで10〜20分、古いMacでは40分以上かかることがあります。処理中はこの画面を開いたままにしてください。${('caches' in window)?'':'\n\n※このブラウザ（またはファイルを直接開いた版）ではダウンロードしたデータを保存できないため、毎回ダウンロードになります。MacではWeb版（Safari・Chrome）で使うことをおすすめします。'}\n\n始めますか？`)))return;
+  fstate={name:file.name,phase:'prep',done:0,total:0,dl:null,cancel:false};const tgt=a;tab='rec';draw();keepAwake(true);
+  try{
+    const audio=await decodeFile(file);const total=audio.length/16000;
+    fstate.total=total;fstate.phase='dl';fileProg({});
+    const r=await wcall({type:'load'});if(fstate.cancel)throw new Error('cancel');try{localStorage.setItem('iv-model-ready','1')}catch(e){}
+    fstate.phase='run';fstate.t0=Date.now();fileProg({});
+    const v=ivEnsure(tgt);v.text=(v.text&&!/\n$/.test(v.text)?v.text+'\n':v.text||'')+`【録音ファイル：${file.name}（${mmss(total)}）】`;touch(tgt);syncText(tgt);
+    const parts=splitAudio(audio);let skip=0;
+    for(const [s0,e0] of parts){if(fstate.cancel)throw new Error('cancel');
+      if(rms(audio,s0,e0)<0.004){fileProg({done:e0/16000});continue}
+      const seg=audio.slice(s0,e0);const out=await wcall({type:'run',audio:seg,id:s0},[seg.buffer]);
+      const t=cleanText(out.text);if(t){const vv=ivEnsure(tgt);vv.text=(vv.text&&!/\n$/.test(vv.text)?vv.text+'\n':vv.text||'')+t;vv.updatedAt=new Date().toISOString();touch(tgt);syncText(tgt)}
+      fileProg({done:e0/16000})}
+    const vv=ivEnsure(tgt);vv.text+=`\n【文字起こし終了】`;touch(tgt);syncText(tgt);
+    fstate=null;keepAwake(false);draw();toast('録音ファイルを文字にしました。内容を確認してください。')
+  }catch(err){const canceled=err&&err.message==='cancel'||(fstate&&fstate.cancel);fstate=null;keepAwake(false);
+    if(fw){try{fw.terminate()}catch(e){}fw=null}draw();
+    if(canceled){toast('文字起こしを中止しました。');return}
+    const m=String(err&&err.message||err);
+    if(/decode|EncodingError|Unable to decode/i.test(m))msg('この音声ファイルを読み込めませんでした。ボイスメモの録音（.m4a）、.mp3、.wav などを選んでください。');
+    else if(/fetch|network|Failed to load|NetworkError/i.test(m))msg('音声認識用のデータをダウンロードできませんでした。インターネットにつながっているか確認して、もう一度お試しください。\n（'+m+'）');
+    else msg('文字起こしの途中で問題が起きました。\n（'+m+'）\nブラウザを再読み込みしてから、もう一度お試しください。')}}
+function syncText(a){const ta=document.getElementById('ivText');if(ta&&selectedAssessment()===a){const atEnd=document.activeElement!==ta||ta.selectionStart>=ta.value.length;ta.value=(ivOf(a)||{}).text||'';if(atEnd)ta.scrollTop=ta.scrollHeight}}
 
 /* ---- AIへの依頼文 ---- */
 const SKIP_IDS=new Set(['name','furigana','birthDate','age','postal','address','phone','insuredNo','welfareRecipientNo','welfareBearerNo','assessmentDate','receptionDate','receptionStaff','receptionMethod','reason','planStatus','diagramImage','bmi','certDate','certStart','certEnd','mainCaregiver']);
@@ -12347,10 +12433,11 @@ function draw(){const a=selectedAssessment();const d=dock(),m=document.getElemen
   const body=tab==='rec'?`
     <div class="iv-row">${recording()?`<button type="button" class="iv-btn rec" data-iv="stop">■ 停止</button>`:`<button type="button" class="iv-btn" data-iv="start" ${SR?'':'disabled'}>● 録音開始</button>`}
       <span class="iv-note" style="margin:0">${recording()?(sameA?'話した内容が下に文字で残ります。':'別の利用者の記録に録音中です。'):'面談を始めるときに押してください。'}</span></div>
-    ${SR?'':'<div class="iv-warn">このブラウザは対応していません。iPadのSafari、パソコンのChrome・Edgeで使えます。下の欄に文字起こしを貼り付けることはできます。</div>'}
+    ${SR?'':'<div class="iv-warn">このブラウザはその場での文字化に対応していません。iPadのSafari、パソコンのChrome・Edgeで使えます。録音ファイルの読み込みや、文字の貼り付けはできます。</div>'}
+    <div class="iv-file">${fstate?`<div id="ivFileProg">${fileProgHtml()}</div>`:`<div class="iv-row" style="margin:0"><label class="iv-btn sub" style="display:inline-flex;align-items:center;cursor:pointer" ${recording()?'aria-disabled="true"':''}>📁 録音ファイルを読み込む<input type="file" id="ivFile" accept="audio/*,.m4a,.mp3,.wav,.aac,.caf,.mp4,.qta" hidden ${recording()?'disabled':''}></label><span class="iv-note" style="margin:0;flex:1">iPhone・iPadのボイスメモなどを、この端末の中で文字にします（音声は外に送りません）。</span></div>`}</div>
     <textarea id="ivText" placeholder="録音を始めると、ここに文字が入ります。直接書き足したり、ほかで文字にしたものを貼り付けたりもできます。">${E(v.text||'')}</textarea>
     <div class="iv-interim" id="ivInterim" aria-live="polite">${E(interim?'…'+interim:'')}</div>
-    <div class="iv-warn">・音声は文字にするため、iPad（Safari）ではApple、Chrome・EdgeではGoogle・Microsoftのサーバーで処理されます。録音のファイルは残りません。<br>・ネット接続が必要です。画面を消したりほかのアプリに切り替えたりすると止まります（戻ると自動で再開します）。<br>・面談前に、利用者・家族に記録することの同意を得てください。</div>
+    <div class="iv-warn">・「録音開始」の音声は文字にするため、iPad（Safari）ではApple、Chrome・EdgeではGoogle・Microsoftのサーバーで処理されます。録音のファイルは残りません。（「録音ファイルを読み込む」は端末の中だけで処理します）<br>・ネット接続が必要です。画面を消したりほかのアプリに切り替えたりすると止まります（戻ると自動で再開します）。<br>・面談前に、利用者・家族に記録することの同意を得てください。</div>
     <div class="iv-row" style="margin-top:8px"><button type="button" class="iv-btn sub" data-iv="go-ai">次へ：AIで各項目に反映 →</button></div>`
   :tab==='ai'?`
     <ol style="margin:0;padding-left:20px;font-size:14.5px">
@@ -12376,7 +12463,8 @@ document.addEventListener('click',async e=>{const t=e.target;
   const tb=t.closest('[data-iv-tab]');if(tb){tab=tb.dataset.ivTab;draw();return}
   const ch=t.closest('.iv-chip');if(ch){mini=true;draw();try{jumpToCompletionTarget(ch)}catch(err){}return}
   const b=t.closest('[data-iv]');if(!b)return;const k=b.dataset.iv,a=selectedAssessment();
-  if(k==='start')startRec();
+  if(k==='fcancel'){if(fstate)fstate.cancel=true;if(fw){try{fw.terminate()}catch(e){}fw=null;if(fjob&&fjob.reject)fjob.reject(new Error('cancel'))}return}
+  if(k==='start'){if(fstate){msg('録音ファイルの文字起こし中です。終わってから録音してください。');return}startRec()}
   else if(k==='stop')stopRec();
   else if(k==='min'){mini=true;draw()}
   else if(k==='close'){if(recording()&&!(await ask('録音中です。録音を止めて閉じますか？')))return;if(recording())stopRec();open=false;draw()}
@@ -12385,7 +12473,7 @@ document.addEventListener('click',async e=>{const t=e.target;
   else if(k==='apply')applyAnswer()});
 document.addEventListener('input',e=>{const t=e.target;if(t.id==='ivText'){const a=selectedAssessment();if(!a)return;const v=ivEnsure(a);v.text=t.value;v.updatedAt=new Date().toISOString();touch(a)}
   if(t.closest&&t.closest('#ivDock'))e.stopPropagation()},true);
-document.addEventListener('change',e=>{const t=e.target;if(t.dataset&&t.dataset.ivQ!=null){const a=selectedAssessment(),v=a&&ivOf(a);if(v&&v.questions[+t.dataset.ivQ]){v.questions[+t.dataset.ivQ].done=t.checked;touch(a);t.closest('.iv-q').classList.toggle('done',t.checked)}}
+document.addEventListener('change',e=>{const t=e.target;if(t.id==='ivFile'){const f=t.files&&t.files[0];t.value='';if(f&&!fstate)transcribeFile(f);e.stopPropagation();return}if(t.dataset&&t.dataset.ivQ!=null){const a=selectedAssessment(),v=a&&ivOf(a);if(v&&v.questions[+t.dataset.ivQ]){v.questions[+t.dataset.ivQ].done=t.checked;touch(a);t.closest('.iv-q').classList.toggle('done',t.checked)}}
   if(t.closest&&t.closest('#ivDock'))e.stopPropagation()},true);
 
 /* ---- V8.0 への組み込み：「作成状況」の横にボタン ---- */
@@ -12393,7 +12481,8 @@ const origRender=render;
 render=function(){const r=origRender.apply(this,arguments);
   try{const c=document.getElementById('completionOpenBtn');if(c&&!document.getElementById('ivOpenBtn')){const b=document.createElement('button');b.type='button';b.className='secondary iv-open-btn';b.id='ivOpenBtn';b.title='面談を録音しながら文字にし、AIで各項目に反映します';c.insertAdjacentElement('afterend',b)}updOpenBtn()}catch(e){}
   if(!selectedAssessment()&&recording())stopRec();
-  if(open||recording())draw();return r};
+  if(!selectedAssessment()&&fstate){fstate.cancel=true;if(fw){try{fw.terminate()}catch(e){}fw=null;if(fjob&&fjob.reject)fjob.reject(new Error('cancel'))}}
+  if(open||recording()||fstate)draw();return r};
 window.addEventListener('pagehide',()=>{if(recording()){want=false;try{rec.stop()}catch(e){}}});
 try{render()}catch(e){console.warn(e)}
 })();
