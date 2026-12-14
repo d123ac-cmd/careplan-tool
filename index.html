@@ -11659,6 +11659,8 @@ body.cp-open #cpPanel{display:block}
 #cpPanel .cp-scroll{overflow-x:auto}
 #cpPanel .cp-paper>table{min-width:0!important;table-layout:auto!important}
 #cpPanel .cp-fx{width:84px}
+#cpPanel .cp-src{display:block;margin-top:3px;font-size:11px;color:var(--primary-dark)}
+#cpPanel .cp-src.warn{color:#b45309;font-weight:700}
 #cpPanel .cp-confirm{display:flex;gap:18px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:18px 0;padding:16px;border:2px dashed #c9ced6;border-radius:12px;background:#fff}
 #cpPanel .cp-confirm label{display:flex;gap:10px;align-items:center;font-weight:800;cursor:pointer}
 #cpPanel .cp-confirm input{width:24px;height:24px;accent-color:#c8361b}
@@ -11685,8 +11687,22 @@ body.cp-open #cpPanel{display:block}
 (function(){
 const IT=[['m1','室内移動','A'],['m2','屋外移動','A'],['e1','食事内容','B'],['e2','食事摂取','A'],['e3','調理','A'],['x1','排尿・排便','B'],['x2','排泄動作','A'],['o1','口腔衛生','B'],['o2','口腔ケア','A'],['k','服薬','A'],['b','入浴','A'],['c','更衣','A'],['s1','掃除','A'],['s2','洗濯','A'],['s3','整理・物品の管理','A'],['s4','金銭管理','A'],['s5','買物','A'],['cm','コミュニケーション能力','B'],['cg','認知','B'],['so','社会との関わり','B'],['sk','褥瘡・皮膚の問題','B'],['bp','行動・心理症状(BPSD)','B'],['fa','介護力(家族関係含む)','B'],['ho','居住環境','B']];
 const OA=['自立','見守り','一部介助','全介助'],OB=['支障なし','支障あり'],PR=['改善','維持','悪化'],CIR=['①','②','③','④','⑤','⑥'];
-const opt=t=>t==='A'?OA:OB;
-const SEED={m1:['health','indoorMove'],m2:['health','outdoorMove'],e2:['health','mealCare'],e3:['life','cooking'],x2:['health','urination'],o1:['health','oralHygiene'],o2:['health','oralCare'],k:['life','medicationManagement'],b:['health','bathing'],c:['health','dressing'],s1:['life','cleaning'],s2:['life','laundry'],s4:['life','moneyManagement'],s5:['life','shopping']};
+const opt=t=>OB;  /* 現在：すべて「支障なし／支障あり」で記入する */
+/* 以前の版で入れた「自立・見守り・一部介助・全介助」は、支障なし／支障ありに読み替える */
+const toB=v=>{v=str(v).trim();if(OB.includes(v))return v;if(v==='自立')return '支障なし';if(['見守り','見守り等','一部介助','全介助'].includes(v))return '支障あり';return ''};
+/* 総括表の項目 ← アセスメントの項目。自立→支障なし、見守り等・一部介助・全介助→支障あり（口腔衛生はアセスメントの記入をそのまま使う） */
+const SEED={m1:[['health','indoorMove']],m2:[['health','outdoorMove']],e2:[['health','mealCare']],e3:[['life','cooking']],x2:[['health','urination'],['health','defecation']],o1:[['health','oralHygiene']],o2:[['health','oralCare']],k:[['life','medicationManagement']],b:[['health','bathing']],c:[['health','dressing']],s1:[['life','cleaning']],s2:[['life','laundry']],s4:[['life','moneyManagement']],s5:[['life','shopping']]};
+const NG=['見守り','見守り等','一部介助','全介助'];
+function fromAs(id){const a=selectedAssessment(),src=SEED[id];if(!a||!src)return '';
+  const vals=src.map(([g,k])=>str((a[g]||{})[k]).trim()).filter(Boolean);if(!vals.length)return '';
+  if(id==='o1')return OB.includes(vals[0])?vals[0]:'';
+  if(vals.some(v=>NG.includes(v)))return '支障あり';
+  if(vals.every(v=>v==='自立'))return '支障なし';
+  return ''}
+/* アセスメントの内容を「現在」に入れる（手で変えた項目はそのまま）。変わったら true */
+function syncAs(c){let ch=false;for(const [id] of IT){const r=c.sum.rows[id];if(!r)continue;const d=fromAs(id);if(d&&!r.stManual&&r.st!==d){r.st=d;ch=true}}
+  if(ch){if(c.sumOk)c.sumOk=false;const a=selectedAssessment();if(a&&a.carePlan===c)commit()}return ch}
+const srcNote=(c,id)=>{const d=fromAs(id),r=c.sum.rows[id];if(!d)return '';return r&&r.stManual&&r.st!==d?`<small class="cp-src warn">アセスメントでは「${d}」</small>`:'<small class="cp-src">アセスメントより</small>'};
 const RS=[['1','一人暮らし'],['2','家族等が障害、疾病等'],['3','その他']];
 const E=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const str=v=>v==null?'':String(v);
@@ -11706,11 +11722,11 @@ function cp(){const a=selectedAssessment();if(!a)return null;
   if(a.carePlan)return norm(a.carePlan);
   if(!drafts.has(a))drafts.set(a,norm({}));return drafts.get(a)}
 function norm(c){c.plan=c.plan||{};c.sum=c.sum||{};c.sum.factors=Array.isArray(c.sum.factors)?c.sum.factors:[];while(c.sum.factors.length<6)c.sum.factors.push('');
-  c.sum.rows=c.sum.rows||{};c.sum.needs=Array.isArray(c.sum.needs)?c.sum.needs:[];c.sum.intention=str(c.sum.intention);c.t1=c.t1||{};c.t2=normT2(c.t2);c.sumOk=!!c.sumOk;return c}
+  c.sum.rows=c.sum.rows||{};for(const k in c.sum.rows){const r=c.sum.rows[k];if(r&&r.st&&!OB.includes(r.st))r.st=toB(r.st)}c.sum.needs=Array.isArray(c.sum.needs)?c.sum.needs:[];c.sum.intention=str(c.sum.intention);c.t1=c.t1||{};c.t2=normT2(c.t2);c.sumOk=!!c.sumOk;return c}
 function commit(){const a=selectedAssessment();if(!a)return;const c=cp();if(!a.carePlan){a.carePlan=c;drafts.delete(a)}a.updatedAt=todayIso();try{updateBackupStatus()}catch(e){}}
 const G=(o,p)=>p.split('.').reduce((x,k)=>x==null?x:x[k],o);
 const P=(o,p,v)=>{const ks=p.split('.');let x=o;for(const k of ks.slice(0,-1)){if(x[k]==null)x[k]={};x=x[k]}x[ks[ks.length-1]]=v};
-function seedRows(c){const a=selectedAssessment();for(const [id] of IT){if(!c.sum.rows[id]){let st='';const s=SEED[id];if(s){const v=str((a[s[0]]||{})[s[1]]);st=id==='o1'?(OB.includes(v)?v:''):(v==='見守り等'?'見守り':OA.includes(v)?v:'')}c.sum.rows[id]={st,f:'',pr:'',note:''}}}}
+function seedRows(c){for(const [id] of IT){if(!c.sum.rows[id])c.sum.rows[id]={st:fromAs(id),f:'',pr:'',note:''}}}
 function planInfo(c){const a=selectedAssessment(),b=a.basic||{},o=state.officeSettings||{},p=c.plan;
   return {createDate:p.createDate||iso(b.assessmentDate)||todayIso(),firstDate:p.firstDate||(b.planStatus==='初回'?(iso(b.assessmentDate)||todayIso()):''),status:p.status||(b.planStatus==='初回'?'初回':b.planStatus==='初回以外'?'継続':''),certState:p.certState||(/申請中/.test(b.careLevel||'')?'申請中':b.careLevel?'認定済':''),planner:p.planner??o.careManager??'',office:p.office??[o.officeName,o.address].filter(Boolean).join('　')}}
 
@@ -11727,11 +11743,11 @@ function aiBox(kind){const label=kind==='sum'?'課題整理総括表':'第1表�
   <li>ご自身で使うAIを開き、入力欄に貼り付けて（Ctrl+V／⌘+V）送信します。</li>
   <li>返ってきた回答をすべてコピーして、下の欄に貼り付け、<button type="button" class="secondary" data-cp-apply="${kind}">反映する</button><textarea id="cpPaste-${kind}" placeholder="AIの回答をここに貼り付け"></textarea><small>説明文が混ざっていても読み取ります。読み取れないときは、AIに「JSONだけで出力し直して」と頼んでください。</small></li></ol></div>`}
 
-function rSum(c){seedRows(c);const a=selectedAssessment();
+function rSum(c){seedRows(c);syncAs(c);const a=selectedAssessment();
   return `${aiBox('sum')}<p class="cp-note">AIの下書きは必ず確認・修正してください。修正すると確認印が外れます。</p>
   <div class="cp-paper"><h4>課題整理総括表<small>利用者名　${E(a.basic?.name||'')}　殿　／　作成日　${E(wa(planInfo(c).createDate))}</small></h4>
   <table><tr><th>自立した日常生活の阻害要因（心身の状態、環境等）</th></tr><tr><td><div class="cp-fac">${c.sum.factors.map((v,i)=>`<label><b>${CIR[i]}</b>${ctl('sum.factors.'+i)}</label>`).join('')}</div></td></tr></table>
-  <div class="cp-scroll" style="margin-top:10px"><table style="min-width:760px"><thead><tr><th>状況の事実</th><th>現在</th><th>要因</th><th>改善／維持の可能性</th><th>備考（状況・支援内容等）</th></tr></thead><tbody>${IT.map(([id,l,t])=>`<tr><th>${l}</th><td>${ctl('sum.rows.'+id+'.st','sel',opt(t))}</td><td><input class="cp-fx" data-cpk="sum.rows.${id}.f" value="${E(c.sum.rows[id].f)}" placeholder="①③"></td><td>${ctl('sum.rows.'+id+'.pr','sel',PR)}</td><td>${ctl('sum.rows.'+id+'.note')}</td></tr>`).join('')}</tbody></table></div>
+  <div class="cp-scroll" style="margin-top:10px"><table style="min-width:760px"><thead><tr><th>状況の事実</th><th>現在</th><th>要因</th><th>改善／維持の可能性</th><th>備考（状況・支援内容等）</th></tr></thead><tbody>${IT.map(([id,l,t])=>`<tr><th>${l}</th><td>${ctl('sum.rows.'+id+'.st','sel',opt(t))}<span id="cpSrc-${id}">${srcNote(c,id)}</span></td><td><input class="cp-fx" data-cpk="sum.rows.${id}.f" value="${E(c.sum.rows[id].f)}" placeholder="①③"></td><td>${ctl('sum.rows.'+id+'.pr','sel',PR)}</td><td>${ctl('sum.rows.'+id+'.note')}</td></tr>`).join('')}</tbody></table></div>
   <table style="margin-top:10px"><tr><th>利用者及び家族の生活に対する意向</th></tr><tr><td>${ctl('sum.intention','ta')}</td></tr></table>
   <div class="cp-scroll" style="margin-top:10px"><table style="min-width:700px"><thead><tr><th style="width:45%">見通し</th><th>生活全般の解決すべき課題（ニーズ）【案】</th><th style="width:80px">優先順位</th><th style="width:60px"></th></tr></thead><tbody>${c.sum.needs.map((n,i)=>`<tr><td>${ctl(`sum.needs.${i}.outlook`,'ta')}</td><td>${ctl(`sum.needs.${i}.need`,'ta')}</td><td>${ctl(`sum.needs.${i}.pri`)}</td><td><button type="button" class="secondary mini" data-cp-act="delNeed" data-i="${i}">削除</button></td></tr>`).join('')||'<tr><td colspan="4">ニーズ案がまだありません。</td></tr>'}</tbody></table></div>
   <button type="button" class="secondary mini" data-cp-act="addNeed" style="min-height:36px;font-size:14px;margin-top:10px">＋ ニーズ案を追加</button></div>
@@ -11777,7 +11793,7 @@ function cpClose(){if(!isOpen)return;isOpen=false;document.body.classList.remove
 
 /* ---- AI依頼文 ---- */
 function asText(){const a=selectedAssessment();try{return aiTextForUpload(a)}catch(e){try{return aiText(a)}catch(e2){return ''}}}
-const sumTxt=c=>JSON.stringify({阻害要因:c.sum.factors.map((f,i)=>f?CIR[i]+f:'').filter(Boolean),項目:Object.fromEntries(IT.map(([id,l])=>[l,c.sum.rows[id]])),意向:c.sum.intention,見通しとニーズ案:c.sum.needs},null,1);
+const sumTxt=c=>JSON.stringify({阻害要因:c.sum.factors.map((f,i)=>f?CIR[i]+f:'').filter(Boolean),項目:Object.fromEntries(IT.map(([id,l])=>{const r=c.sum.rows[id]||{};return [l,{現在:r.st||'',要因:r.f||'',改善維持の可能性:r.pr||'',備考:r.note||''}]})),意向:c.sum.intention,見通しとニーズ案:c.sum.needs},null,1);
 /* どのAI（Claude・ChatGPT・Gemini・Copilot など）でも同じ形で答えられるよう、役割・作業・ルール・出力形式を明確に分けた依頼文にする */
 const OUTRULE=`【出力形式（厳守）】
 - 回答は下の「出力の形」と同じ構造のJSONを1つだけ出力する。
@@ -11802,8 +11818,9 @@ function pSum(){const rows='{'+IT.map(([id])=>`"${id}":{"st":"","f":[],"pr":"","
 【作成ルール】
 1. factors（自立した日常生活の阻害要因）: 疾患・心身の状態・環境などを最大6つ。短く具体的に書く。6つに満たない分は "" にする。
 2. rows（状況の事実）: 下の24項目すべてについて書く。項目IDは変えない。
-   - st（現在の状況）: 次の選択肢から1つ。根拠がなければ ""。アセスメントの「見守り等」は「見守り」とする。
-${IT.map(([id,l,t])=>`     ${id}＝${l}：${opt(t).join('／')}`).join('\n')}
+   - st（現在）: すべての項目で "支障なし" か "支障あり" のどちらか。根拠がなければ ""。
+     アセスメントで「自立」なら "支障なし"、「見守り等」「一部介助」「全介助」なら "支障あり" とする。
+     項目ID：${IT.map(([id,l])=>`${id}＝${l}`).join('、')}
    - f（要因）: 関係する阻害要因の番号（1〜6）の配列。例 [1,3]。自立・支障なしなら []。
    - pr（改善／維持の可能性）: "改善"・"維持"・"悪化" のいずれか。自立・支障なしなら ""。
    - note（備考）: 状況や現在の支援内容の事実を簡潔に。
@@ -11914,8 +11931,8 @@ function rFixed(c){const L=fxs(c),needs=c.t2.map((n,i)=>`<option value="${i}">�
 function normT2(a){return (Array.isArray(a)?a:[]).map(n=>{const sh=(Array.isArray(n.shorts)?n.shorts:[]).map(s=>{const sv=(Array.isArray(s.services)?s.services:[]).map(x=>({content:str(x.content),ins:str(x.ins),type:str(x.type),prov:str(x.prov),freq:str(x.freq),period:str(x.period),...(x.fid?{fid:str(x.fid)}:{})}));return {goal:str(s.goal),period:str(s.period),services:sv.length?sv:[blankSvc()]}});return {need:str(n.need),longGoal:str(n.longGoal),longPeriod:str(n.longPeriod),shorts:sh.length?sh:[blankShort()]}})}
 function applySum(c,v){const f=(Array.isArray(v.factors)?v.factors:[]).map(str);
   c.sum={factors:[...f,'','','','','',''].slice(0,6),rows:{},intention:str(v.intention),needs:(Array.isArray(v.needs)?v.needs:[]).map(n=>({outlook:str(n.outlook),need:str(n.need),pri:str(n.pri)}))};
-  for(const [id,,t] of IT){const r=(v.rows||{})[id]||{};const st=r.st==='見守り等'?'見守り':r.st;c.sum.rows[id]={st:opt(t).includes(st)?st:'',f:Array.isArray(r.f)?r.f.map(n=>CIR[+n-1]||'').join(''):str(r.f),pr:PR.includes(r.pr)?r.pr:'',note:str(r.note)}}
-  c.sumOk=false}
+  for(const [id,,t] of IT){const r=(v.rows||{})[id]||{};const st=toB(r.st);c.sum.rows[id]={st,f:Array.isArray(r.f)?r.f.map(n=>CIR[+n-1]||'').join(''):str(r.f),pr:PR.includes(r.pr)?r.pr:'',note:str(r.note)}}
+  syncAs(c);c.sumOk=false}
 function applyPlan(c,v){const t=v.t1||{};c.t1={analysis:str(t.analysis),council:str(t.council),policy:str(t.policy),reason:['1','2','3'].includes(str(t.reason))?str(t.reason):'',reasonOther:str(t.reasonOther)};c.t2=normT2(v.t2);fxs(c).forEach(f=>f.to='');syncFixed(c)}
 function hasContent(c,kind){return kind==='sum'?(c.sum.needs.length||c.sum.factors.some(Boolean)):(c.t2.length||c.t1.analysis||c.t1.policy)}
 
@@ -11935,7 +11952,7 @@ function planDoc(c){const t=c.t1,name=E(selectedAssessment().basic?.name||'');
   return docWrap('居宅サービス計画書',`<h1>第1表　居宅サービス計画書（1）</h1><p>${h4sub(c)}</p>${hdr1(c)}
   <table><tr><th style="width:24%">利用者及び家族の生活に対する意向を踏まえた課題分析の結果</th><td>${br(t.analysis)}</td></tr><tr><th>介護認定審査会の意見及びサービスの種類の指定</th><td>${br(t.council)}</td></tr><tr><th>総合的な援助の方針</th><td>${br(t.policy)}</td></tr><tr><th>生活援助中心型の算定理由</th><td>${RS.map(([v,l])=>`<span class="mk${t.reason===v?' on':''}">${v}</span>. ${l}`).join('　')}${t.reasonOther?'（'+E(t.reasonOther)+'）':''}</td></tr></table>
   <h1 class="pb">第2表　居宅サービス計画書（2）</h1><p>利用者名　${name}　殿</p><table>${T2H}<tbody>${t2Rows(c,false)}</tbody></table><p style="font-size:8.5pt">※1 保険給付対象内サービスについては○印を付す。※2 当該サービス提供を行う事業所について記入する。</p>`)}
-function sumDoc(c){seedRows(c);return docWrap('課題整理総括表',`<h1>課題整理総括表</h1><p>利用者名　${E(selectedAssessment().basic?.name||'')}　殿　／　作成日　${E(wa(planInfo(c).createDate))}</p>
+function sumDoc(c){seedRows(c);syncAs(c);return docWrap('課題整理総括表',`<h1>課題整理総括表</h1><p>利用者名　${E(selectedAssessment().basic?.name||'')}　殿　／　作成日　${E(wa(planInfo(c).createDate))}</p>
   <table><tr><th colspan="3">自立した日常生活の阻害要因（心身の状態、環境等）</th></tr><tr>${[0,1,2].map(i=>`<td>${CIR[i]} ${E(c.sum.factors[i])}</td>`).join('')}</tr><tr>${[3,4,5].map(i=>`<td>${CIR[i]} ${E(c.sum.factors[i])}</td>`).join('')}</tr></table>
   <table><thead><tr><th>状況の事実</th><th>現在</th><th>要因</th><th>改善／維持の可能性</th><th>備考（状況・支援内容等）</th></tr></thead><tbody>${IT.map(([id,l])=>{const r=c.sum.rows[id];return `<tr><th>${l}</th><td>${E(r.st)}</td><td>${E(r.f)}</td><td>${E(r.pr)}</td><td>${E(r.note)}</td></tr>`}).join('')}</tbody></table>
   <table><tr><th>利用者及び家族の生活に対する意向</th></tr><tr><td>${br(c.sum.intention)}</td></tr></table>
@@ -12000,6 +12017,7 @@ document.addEventListener('click',async e=>{if(!isOpen||!e.target.closest('#cpPa
 document.addEventListener('input',e=>{if(!isOpen||!e.target.closest('#cpPanel'))return;const c=cp();if(!c)return;const t=e.target;
   if(t.id==='cpOk'){c.sumOk=t.checked;commit();document.getElementById('cpStamp').classList.toggle('on',t.checked);document.getElementById('cpToPlan').disabled=!t.checked;return}
   if(t.dataset.cpk){const k=t.dataset.cpk;P(c,k,t.value);
+    {const m=/^sum\.rows\.(\w+)\.st$/.exec(k);if(m){const d=fromAs(m[1]),r=c.sum.rows[m[1]];r.stManual=!!d&&t.value!==d;const el=document.getElementById('cpSrc-'+m[1]);if(el)el.innerHTML=srcNote(c,m[1])}}
     if(k.startsWith('sum.')&&c.sumOk){c.sumOk=false;const ok=document.getElementById('cpOk');if(ok){ok.checked=false;document.getElementById('cpStamp').classList.remove('on');document.getElementById('cpToPlan').disabled=true}}
     if(k.startsWith('plan.')){const h=document.getElementById('cpHdr');if(h)h.outerHTML=hdr1(c);const s=document.getElementById('cpH4');if(s)s.innerHTML=h4sub(c)}
     commit();return}
