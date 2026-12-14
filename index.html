@@ -12120,10 +12120,284 @@ document.addEventListener('input',e=>{if(!isOpen||!e.target.closest('#cpPanel'))
     const tb=document.getElementById('cpT2body');if(tb)tb.innerHTML=t2Rows(c,true);return}
   if(t.dataset.cpp){P(c,t.dataset.cpp,t.innerText.replace(/\n$/,''));commit()}},true);
 document.addEventListener('change',e=>{if(isOpen&&e.target.closest('#cpPanel'))e.stopPropagation()},true);
+/* 聞き取り機能（interview-addon）からも使う */
+window.cpLib={parseAnswer,copyText,cpDialog,cpAsk,cpMsg};
 try{render()}catch(e){console.warn(e)}
 })();
 </script>
 <!-- ===== V8.1 追加ここまで ===== -->
+
+<style id="interview-addon-style">
+/* 聞き取り（録音しながら文字にする → AIで各項目へ反映 → 聞き漏れ確認） */
+.iv-open-btn.recording{background:#fdecea!important;border-color:#e57373!important;color:#b71c1c!important}
+#ivDock{position:fixed;right:12px;bottom:12px;z-index:9000;width:min(540px,calc(100vw - 24px));max-height:min(78vh,760px);display:flex;flex-direction:column;background:#fff;color:#1f2a28;border:1px solid #cfe3da;border-radius:16px;box-shadow:0 18px 48px rgba(20,40,35,.22);font-size:15px;line-height:1.6}
+#ivDock[hidden]{display:none}
+#ivDock .iv-head{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid #e3eee9;background:#f3f8f5;border-radius:16px 16px 0 0}
+#ivDock .iv-title{font-weight:800;color:var(--primary-dark,#22604f);flex:1}
+#ivDock .iv-state{font-size:13px;font-weight:700;color:#5d6866;white-space:nowrap}
+#ivDock .iv-state.on{color:#c62828}
+#ivDock .iv-state.on::before{content:"●";margin-right:4px;animation:ivBlink 1.2s infinite}
+@keyframes ivBlink{50%{opacity:.25}}
+#ivDock .iv-x{min-height:34px;min-width:34px;padding:0 8px;border-radius:10px;border:1px solid #d6e2dd;background:#fff;color:#33413e;font-size:15px;box-shadow:none;transform:none}
+#ivDock .iv-tabs{display:flex;gap:4px;padding:8px 12px 0}
+#ivDock .iv-tab{flex:1;min-height:38px;border-radius:10px 10px 0 0;border:1px solid #d6e2dd;border-bottom:none;background:#f6f8f7;color:#4b5755;font-weight:700;font-size:14px;box-shadow:none;transform:none;padding:0 6px}
+#ivDock .iv-tab[aria-selected=true]{background:#fff;color:var(--primary-dark,#22604f);border-color:var(--primary,#2f7a6b);border-width:2px 2px 0}
+#ivDock .iv-body{overflow:auto;padding:12px;border-top:2px solid var(--primary,#2f7a6b);margin:0 12px 12px;border-radius:0 0 10px 10px}
+#ivDock .iv-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
+#ivDock .iv-btn{min-height:44px;padding:0 16px;border-radius:12px;font-weight:800;font-size:15px;border:1px solid var(--primary,#2f7a6b);background:var(--primary,#2f7a6b);color:#fff;box-shadow:none;transform:none}
+#ivDock .iv-btn.sub{background:#fff;color:var(--primary-dark,#22604f)}
+#ivDock .iv-btn.rec{background:#c62828;border-color:#c62828}
+#ivDock .iv-btn:disabled{opacity:.45}
+#ivDock textarea{width:100%;box-sizing:border-box;font-size:16px;line-height:1.65;border:1px solid #cfd8d4;border-radius:10px;padding:8px 10px;background:#fff;color:#1f2a28}
+#ivDock #ivText{min-height:180px;height:28vh}
+#ivDock #ivAns{min-height:90px}
+#ivDock .iv-interim{min-height:1.6em;color:#8a9592;font-size:14px;margin:4px 2px 6px}
+#ivDock .iv-note{font-size:12.5px;color:#5d6866;margin:6px 0 0}
+#ivDock .iv-warn{font-size:13px;color:#8a4b0f;background:#fff6e8;border:1px solid #f1d3a6;border-radius:10px;padding:8px 10px;margin:8px 0}
+#ivDock h5{margin:12px 0 6px;font-size:14px;color:var(--primary-dark,#22604f)}
+#ivDock .iv-ai{display:flex;flex-wrap:wrap;gap:6px}
+#ivDock .iv-miss-sec{margin:8px 0}
+#ivDock .iv-miss-sec b{font-size:13.5px}
+#ivDock .iv-chip{display:inline-flex;align-items:center;min-height:32px;margin:3px 4px 0 0;padding:0 10px;border-radius:999px;border:1px solid #f1c4b5;background:#fff7f4;color:#8f3a1d;font-size:13px;font-weight:700;box-shadow:none;transform:none}
+#ivDock .iv-q{display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-bottom:1px dashed #e3e8e6;font-size:14.5px}
+#ivDock .iv-q input{width:22px;height:22px;margin-top:2px;flex:none}
+#ivDock .iv-q.done span{color:#8a9592;text-decoration:line-through}
+#ivMini{position:fixed;right:12px;bottom:12px;z-index:9000;min-height:46px;padding:0 16px;border-radius:999px;border:1px solid #cfe3da;background:#fff;color:var(--primary-dark,#22604f);font-weight:800;box-shadow:0 10px 28px rgba(20,40,35,.2)}
+#ivMini[hidden]{display:none}
+#ivMini.on{color:#c62828;border-color:#e57373}
+.iv-modal{position:fixed;inset:0;z-index:10001;background:rgba(15,23,42,.45);display:grid;place-items:center;padding:12px}
+.iv-modal-box{background:#fff;color:#1f2a28;border-radius:14px;width:min(980px,calc(100vw - 24px));max-height:92vh;display:flex;flex-direction:column;box-shadow:0 20px 50px rgba(0,0,0,.25)}
+.iv-modal-box h4{margin:0;padding:14px 16px;border-bottom:1px solid #e3eee9;font-size:17px}
+.iv-modal-box .iv-mbody{overflow:auto;padding:10px 16px}
+.iv-modal-box .iv-mfoot{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:12px 16px;border-top:1px solid #e3eee9}
+.iv-modal-box table{width:100%!important;min-width:0!important;table-layout:fixed;border-collapse:collapse;font-size:14px}
+.iv-modal-box col.c{width:40px}.iv-modal-box col.l{width:24%}.iv-modal-box col.o{width:28%}
+.iv-modal-box th,.iv-modal-box td{width:auto!important;overflow-wrap:anywhere}
+.iv-modal-box th,.iv-modal-box td{border-bottom:1px solid #e6ebe9;padding:7px 6px;vertical-align:top;text-align:left}
+.iv-modal-box thead th{position:sticky;top:0;background:#f3f8f5;z-index:1;font-size:13px}
+.iv-modal-box td.c{width:34px;text-align:center}
+.iv-modal-box td.c input{width:22px;height:22px}
+.iv-modal-box .g{display:block;font-size:11.5px;color:#7b8784}
+.iv-modal-box .cur{color:#6b7774;white-space:pre-wrap}
+.iv-modal-box .new{font-weight:700;white-space:pre-wrap}
+.iv-modal-box .ev{font-size:12px;color:#5d6866}
+.iv-modal-box .tag{display:inline-block;font-size:11px;font-weight:800;border-radius:6px;padding:0 6px;margin-left:4px;background:#fff1e0;color:#a15c0f}
+.iv-modal-box tr.ng td{color:#9aa4a1}
+.iv-modal-box .iv-btn{min-height:44px;padding:0 16px;border-radius:12px;font-weight:800;font-size:15px;border:1px solid var(--primary,#2f7a6b);background:var(--primary,#2f7a6b);color:#fff;box-shadow:none;transform:none}
+.iv-modal-box .iv-btn.sub{background:#fff;color:var(--primary-dark,#22604f)}
+@media print{#ivDock,#ivMini,.iv-open-btn{display:none!important}}
+</style>
+<script id="interview-addon">
+(function(){
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+const E=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const L=()=>window.cpLib||{};
+const toast=m=>{try{showToast(m)}catch(e){}};
+const msg=m=>L().cpMsg?L().cpMsg(m):Promise.resolve();
+const ask=m=>L().cpAsk?L().cpAsk(m):Promise.resolve(false);
+const pad=n=>String(n).padStart(2,'0');
+const hm=d=>pad(d.getHours())+':'+pad(d.getMinutes());
+
+/* ---- 聞き取りの記録（アセスメントごとに保存ファイルへ入る） ---- */
+const ivOf=a=>(a&&a.interview&&typeof a.interview==='object')?a.interview:null;
+function ivEnsure(a){if(!a.interview||typeof a.interview!=='object')a.interview={text:'',questions:[]};if(!Array.isArray(a.interview.questions))a.interview.questions=[];return a.interview}
+function touch(a){a.updatedAt=today();try{updateBackupStatus()}catch(e){}}
+
+/* ---- 録音しながら文字にする ---- */
+let rec=null,want=false,recA=null,started=0,elapsed=0,timer=null,interim='',wake=null,errCount=0,lastErr='';
+function curText(){const a=selectedAssessment();return (ivOf(a)||{}).text||''}
+function appendFinal(t){t=String(t||'').trim();if(!t||!recA)return;const v=ivEnsure(recA);
+  v.text=(v.text&&!/\n$/.test(v.text)?v.text+'\n':v.text||'')+t;v.updatedAt=new Date().toISOString();touch(recA);
+  const ta=document.getElementById('ivText');if(ta&&selectedAssessment()===recA){const atEnd=document.activeElement!==ta||ta.selectionStart>=ta.value.length;
+    const s0=ta.selectionStart,s1=ta.selectionEnd;ta.value=v.text;if(atEnd){ta.scrollTop=ta.scrollHeight}else{ta.setSelectionRange(s0,s1)}}}
+function showInterim(){const el=document.getElementById('ivInterim');if(el)el.textContent=interim?'…'+interim:''}
+async function keepAwake(on){try{if(on&&'wakeLock' in navigator){wake=await navigator.wakeLock.request('screen')}else if(!on&&wake){await wake.release();wake=null}}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&want){keepAwake(true);restart()}});
+function newRec(){const r=new SR();r.lang='ja-JP';r.continuous=true;r.interimResults=true;r.maxAlternatives=1;
+  r.onresult=e=>{errCount=0;let it='';for(let i=e.resultIndex;i<e.results.length;i++){const x=e.results[i];if(x.isFinal)appendFinal(x[0].transcript);else it+=x[0].transcript}interim=it;showInterim()};
+  r.onerror=e=>{lastErr=e.error;if(e.error==='not-allowed'||e.error==='service-not-allowed'){want=false;stopUi();msg('マイクを使う許可がありません。\nSafariなら、アドレス欄の「ぁあ」（またはaA）→「Webサイトの設定」→「マイク」を「許可」にしてから、もう一度「録音開始」を押してください。')}
+    else if(e.error==='audio-capture'){want=false;stopUi();msg('マイクが使えません。ほかのアプリ（ボイスメモ・通話など）がマイクを使っていないか確認してください。')}
+    else if(e.error==='network'){errCount++;if(errCount>=3){want=false;stopUi();msg('インターネットにつながっていないため、文字にできません。\nこの機能はネット接続が必要です。つながる場所で、もう一度「録音開始」を押してください。')}}
+    else if(e.error!=='no-speech'&&e.error!=='aborted'){errCount++}};
+  r.onend=()=>{if(interim){appendFinal(interim);interim='';showInterim()}if(want)setTimeout(restart,errCount?800:200);else stopUi()};
+  return r}
+function restart(){if(!want)return;try{rec.start()}catch(e){try{rec=newRec();rec.start()}catch(e2){}}}
+function startRec(){if(!SR){msg('このブラウザは「録音しながら文字にする」機能に対応していません。\niPadのSafari、パソコンのChrome・Edgeで使えます。');return}
+  const a=selectedAssessment();if(!a)return;recA=a;const v=ivEnsure(a);
+  const now=new Date();v.text=(v.text&&!/\n$/.test(v.text)?v.text+'\n':v.text||'')+`【${now.getMonth()+1}/${now.getDate()} ${hm(now)} 録音開始】`;touch(a);
+  want=true;errCount=0;interim='';rec=newRec();try{rec.start()}catch(e){}
+  started=Date.now();clearInterval(timer);timer=setInterval(updState,1000);keepAwake(true);draw()}
+function stopRec(){want=false;try{rec&&rec.stop()}catch(e){}if(started){elapsed+=Date.now()-started;started=0}keepAwake(false);
+  if(recA){const v=ivEnsure(recA);v.text=(v.text&&!/\n$/.test(v.text)?v.text+'\n':v.text||'')+`【${hm(new Date())} 停止】`;touch(recA)}
+  stopUi()}
+function stopUi(){if(started){elapsed+=Date.now()-started;started=0}clearInterval(timer);timer=null;keepAwake(false);if(document.getElementById('ivDock'))draw();updOpenBtn()}
+const recording=()=>want;
+function elapsedText(){const ms=elapsed+(started?Date.now()-started:0),s=Math.floor(ms/1000);return `${Math.floor(s/60)}:${pad(s%60)}`}
+function updState(){const st=document.getElementById('ivState');if(st){st.textContent=recording()?'録音中 '+elapsedText():(elapsed?'停止中 '+elapsedText():'');st.classList.toggle('on',recording())}
+  const mini=document.getElementById('ivMini');if(mini){mini.textContent=recording()?'● 聞き取り中 '+elapsedText():'🎙 聞き取り';mini.classList.toggle('on',recording())}}
+
+/* ---- AIへの依頼文 ---- */
+const SKIP_IDS=new Set(['name','furigana','birthDate','age','postal','address','phone','insuredNo','welfareRecipientNo','welfareBearerNo','assessmentDate','receptionDate','receptionStaff','receptionMethod','reason','planStatus','diagramImage','bmi','certDate','certStart','certEnd','mainCaregiver']);
+function targetFields(){const out=[];for(const src of Object.keys(FIELD_SECTIONS))for(const [group,list] of FIELD_SECTIONS[src])for(const f of list){
+    if(SKIP_IDS.has(f.id)||['date','image','readonly'].includes(f.type))continue;out.push({...f,source:src,group})}return out}
+const labelOf=f=>String(f.label||f.id).replace(/\n/g,'');
+const optsOf=f=>(OPTIONS[f.options]||[]).filter(Boolean);
+function maxOf(f){try{const m=assessmentFieldMaxLength(f.id,f);if(m)return m}catch(e){}return f.type==='textarea'&&Number.isFinite(f.options)?f.options:0}
+function howOf(f){if(f.type==='select')return '選択：'+optsOf(f).join('／');if(f.type==='multi')return '複数選択：'+optsOf(f).join('／');
+  if(f.type==='textarea')return `文章（${maxOf(f)||300}字以内）`;if(f.type==='number')return '数値';if(f.type==='time')return '時刻（例 07:00）';return '短い文字'}
+function curVal(a,f){return String(((a[f.source]||{})[f.id])??'').trim()}
+/* 氏名・住所・電話番号を伏せる */
+function maskList(a){const b=a.basic||{},out=[];const push=(v,r)=>{v=String(v||'').trim();if(v.length>=2)out.push([v,r])};
+  const nm=String(b.name||'').trim(),parts=nm.split(/[\s　]+/).filter(Boolean);push(nm,'本人');push(nm.replace(/[\s　]+/g,''),'本人');if(parts.length>1){push(parts.slice(1).join(''),'本人');}
+  const fu=String(b.furigana||'').trim(),fp=fu.split(/[\s　]+/).filter(Boolean);push(fu,'本人');if(fp.length>1)push(fp.slice(1).join(''),'本人');
+  const sur=new Set();if(parts.length>1)sur.add(parts[0]);if(fp.length>1)sur.add(fp[0]);
+  (Array.isArray(b.familyMembers)?b.familyMembers:[]).forEach((m,i)=>{const n=String(m.name||'').trim();if(!n)return;const p=n.split(/[\s　]+/).filter(Boolean),r=`家族${'ABCDEFGHIJ'[i]||i+1}${m.relation?'（'+m.relation+'）':''}`;
+    push(n,r);push(n.replace(/[\s　]+/g,''),r);if(p.length>1){push(p.slice(1).join(''),r);sur.add(p[0])}push(m.address,'（家族の住所）');push(m.phone,'（電話番号）')});
+  push((a.life||{}).mainCaregiver,'主介護者');
+  sur.forEach(s=>push(s,'〇〇'));push(b.address,'（住所）');push(b.phone,'（電話番号）');
+  return out.sort((x,y)=>y[0].length-x[0].length)}
+function maskText(a,t){let o=String(t||'');for(const [v,r] of maskList(a))o=o.split(v).join(r);return o.replace(/0\d{1,4}[-‐ー−]?\d{1,4}[-‐ー−]?\d{3,4}/g,'（電話番号）')}
+function buildPrompt(a){const fs=targetFields();let g='';const lines=[];
+  for(const f of fs){const gg=f.group;if(gg!==g){lines.push(`■${gg}`);g=gg}const c=curVal(a,f);lines.push(`${f.id}｜${labelOf(f)}｜${howOf(f)}｜現在：${c?c.replace(/\n/g,' '):'（未入力）'}`)}
+  return `あなたは介護支援専門員（ケアマネジャー）のアセスメント記録を手伝うアシスタントです。
+
+【作業】
+下の「聞き取りの記録」は、利用者・家族との面談を音声認識で文字にしたものです。ここから、アセスメントシートの各項目に記入する内容を抜き出してください。あわせて、聞き取れていない重要な点を挙げてください。
+
+【ルール】
+- 記録に出てきた内容だけを使う。推測で埋めない。記録から判断できない項目は出力しない。
+- 音声認識の誤変換がある。文脈から明らかな誤りは正しく読み替える。
+- 「選択」の項目は、示した選択肢の文字をそのまま1つ使う。選択肢にない内容は "その他（20字以内の内容）" と書く。
+- 「複数選択」の項目は、選択肢の文字の配列にする。
+- 「文章」の項目は、である調で簡潔にまとめ、字数以内にする。「現在」に記入がある項目は、その内容を残したうえで新しい情報を加えた全文を書く。
+- 「現在」の記入と記録の内容が食い違うときも記録に基づいて出力し、evidence に「現在の記入と異なる」と書く。
+- 伏せ字（本人、家族A、〇〇 など）はそのまま使い、実名を推測して書かない。
+- evidence には、その項目の根拠になった記録の言葉を30字以内で書く。
+- unclear には、アセスメントとして聞き取れていない・あいまいな重要事項を、次の面談で確認する質問の形で最大15個書く。
+
+【出力形式（厳守）】
+- \`\`\`json で始まり \`\`\` で終わるコードブロックの中に、JSONを1つだけ書く。コードブロックの外には何も書かない。
+- キー名と項目IDは半角英字のまま変えない。文字列は半角のダブルクォート " で囲む。
+
+出力の形：
+{"fields":{"項目ID":"値","項目ID":["値","値"]},"evidence":{"項目ID":"根拠の言葉"},"unclear":["確認する質問"]}
+
+【アセスメントの項目】（項目ID｜項目名｜書き方｜現在の記入）
+${lines.join('\n')}
+
+【聞き取りの記録】
+${maskText(a,curText())}
+
+――――――――――
+以上をもとに、【出力形式（厳守）】に従ってJSONだけを出力してください。`}
+
+/* ---- AIの回答 → 確認 → 反映 ---- */
+function normVal(f,raw){const opts=OPTIONS[f.options]||[];
+  if(f.type==='multi'){const arr=(Array.isArray(raw)?raw:String(raw??'').split(/[、,，\/／]/)).map(x=>String(x).trim()).filter(Boolean);
+    const ok=[],ng=[];arr.forEach(x=>{if(opts.includes(x))ok.push(x);else if(/^その他/.test(x)&&opts.includes('その他'))ok.push(x);else ng.push(x)});
+    return ok.length?{v:[...new Set(ok)].join('、'),note:ng.length?'選択肢にないため除外：'+ng.join('、'):''}:{err:'選択肢にない値です（'+arr.join('、')+'）'}}
+  let v=Array.isArray(raw)?raw.join('、'):String(raw??'').trim();if(!v)return {err:'空です'};
+  if(f.type==='select'){if(opts.includes(v))return {v};const alt=opts.find(o=>o.replace(/等$/,'')===v||o===v+'等');if(alt)return {v:alt};
+    if(/^その他/.test(v)&&opts.some(o=>/^その他/.test(o))){const t=v.replace(/^その他[（(]?/,'').replace(/[）)]$/,'');try{return {v:t?otherValue(t):'その他'}}catch(e){return {v:'その他'}}}
+    return {err:'選択肢にない値です（'+v+'）'}}
+  if(f.type==='number'){const n=parseFloat(v.replace(/[０-９．]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)));return Number.isFinite(n)?{v:String(n)}:{err:'数値ではありません'}}
+  if(f.type==='time'){const m=/(\d{1,2})[:：時](\d{0,2})/.exec(v.replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)));if(!m)return {err:'時刻ではありません'};let t=pad(+m[1])+':'+pad(+(m[2]||0));try{t=normalizeTimeToTenMinutes(t)}catch(e){}return {v:t}}
+  const mx=maxOf(f);if(mx&&v.length>mx)return {v:v.slice(0,mx),note:`${mx}字に切り詰めました`};return {v}}
+function buildRows(a,ans){const fs=Object.fromEntries(targetFields().map(f=>[f.id,f]));const fields=(ans&&typeof ans.fields==='object'&&ans.fields)||{};const ev=(ans&&ans.evidence)||{};const rows=[];
+  for(const [id,raw] of Object.entries(fields)){const f=fs[id];if(!f)continue;const r=normVal(f,raw),cur=curVal(a,f);
+    if(!r.err&&r.v===cur)continue;rows.push({f,cur,v:r.v,err:r.err,note:r.note,ev:Array.isArray(ev[id])?ev[id].join(' '):String(ev[id]??''),on:!r.err&&!cur})}
+  const order=targetFields().map(f=>f.id);rows.sort((x,y)=>order.indexOf(x.f.id)-order.indexOf(y.f.id));return rows}
+function reviewDialog(a,rows,questions){return new Promise(res=>{const d=document.createElement('div');d.className='iv-modal';
+  const tr=(r,i)=>`<tr class="${r.err?'ng':''}"><td class="c"><input type="checkbox" data-i="${i}" ${r.on?'checked':''} ${r.err?'disabled':''} aria-label="${E(labelOf(r.f))}を反映"></td>
+    <td><span class="g">${E(r.f.group)}</span>${E(labelOf(r.f))}${r.cur&&!r.err?'<span class="tag">上書き</span>':''}</td>
+    <td class="cur">${r.cur?E(r.cur):'<span style="color:#b0b8b5">（未入力）</span>'}</td>
+    <td><div class="new">${r.err?E(r.err):E(r.v)}</div>${r.note?`<div class="ev">※${E(r.note)}</div>`:''}${r.ev?`<div class="ev">根拠：「${E(r.ev)}」</div>`:''}</td></tr>`;
+  d.innerHTML=`<div class="iv-modal-box" role="dialog" aria-modal="true" aria-label="反映する内容の確認"><h4>反映する内容の確認（${rows.filter(r=>!r.err).length}項目）</h4>
+    <div class="iv-mbody"><p style="margin:2px 0 10px;font-size:14px">チェックした項目だけアセスメントに入ります。<b>空欄の項目</b>は最初からチェック済み、<b>記入済みの項目（上書き）</b>はチェックなしです。内容を確認してから反映してください。</p>
+    ${rows.length?`<table><colgroup><col class="c"><col class="l"><col class="o"><col></colgroup><thead><tr><th></th><th>項目</th><th>今の記入</th><th>AIの記入案</th></tr></thead><tbody>${rows.map(tr).join('')}</tbody></table>`:'<p>反映できる新しい内容はありませんでした。</p>'}
+    ${questions.length?`<p style="margin:12px 0 0;font-size:14px">聞き取れていない点が ${questions.length} 件あります。反映後、「聞き漏れ」タブで確認できます。</p>`:''}</div>
+    <div class="iv-mfoot"><button type="button" class="iv-btn sub" data-r="all">すべて選ぶ</button><button type="button" class="iv-btn sub" data-r="none">すべて外す</button><span style="flex:1"></span><button type="button" class="iv-btn sub" data-r="0">やめる</button><button type="button" class="iv-btn" data-r="1">チェックした項目を反映</button></div></div>`;
+  document.body.appendChild(d);
+  d.addEventListener('click',e=>{const b=e.target.closest('[data-r]');if(!b)return;const r=b.dataset.r;
+    if(r==='all'||r==='none'){d.querySelectorAll('input[data-i]:not(:disabled)').forEach(x=>x.checked=r==='all');return}
+    const pick=r==='1'?[...d.querySelectorAll('input[data-i]:checked')].map(x=>rows[+x.dataset.i]):null;d.remove();res(pick)})})}
+async function applyAnswer(){const a=selectedAssessment();if(!a)return;const ta=document.getElementById('ivAns');const t=ta?ta.value:'';
+  if(!t.trim()){msg('AIの回答を貼り付けてから押してください。');return}
+  let ans;try{ans=L().parseAnswer(t)}catch(e){msg('AIの回答を読み取れませんでした。回答全体をコピーして貼り付けてください。\n（'+e.message+'）');return}
+  const rows=buildRows(a,ans);const qs=(Array.isArray(ans.unclear)?ans.unclear:ans.unclear?[ans.unclear]:[]).map(x=>String(x).trim()).filter(Boolean);
+  const pick=await reviewDialog(a,rows,qs);if(!pick)return;
+  for(const r of pick){a[r.f.source]=a[r.f.source]||{};a[r.f.source][r.f.id]=r.v}
+  if(qs.length){const v=ivEnsure(a);const old=new Map(v.questions.map(q=>[q.q,q]));v.questions=[...qs.map(q=>old.get(q)||{q,done:false}),...v.questions.filter(q=>!qs.includes(q.q))]}
+  touch(a);try{save()}catch(e){}
+  tab=qs.length?'miss':tab;render();toast(pick.length?`${pick.length}項目を反映しました。`:'反映した項目はありません。')}
+
+/* ---- 画面 ---- */
+let open=false,mini=false,tab='rec';
+function dock(){let d=document.getElementById('ivDock');if(!d){d=document.createElement('div');d.id='ivDock';d.setAttribute('role','region');d.setAttribute('aria-label','聞き取り');document.body.appendChild(d)}
+  let m=document.getElementById('ivMini');if(!m){m=document.createElement('button');m.id='ivMini';m.type='button';m.addEventListener('click',()=>{mini=false;draw()});document.body.appendChild(m)}return d}
+function missingHtml(a){let rep={sections:[]};try{rep=buildCompletionReport()}catch(e){}
+  const n=rep.sections.reduce((s,r)=>s+r.items.length,0);
+  const v=ivOf(a),qs=v&&Array.isArray(v.questions)?v.questions:[];
+  return `<h5>AIが挙げた「聞き取れていない点」</h5>${qs.length?qs.map((q,i)=>`<label class="iv-q ${q.done?'done':''}"><input type="checkbox" data-iv-q="${i}" ${q.done?'checked':''}><span>${E(q.q)}</span></label>`).join('')+'<p class="iv-note">確認できたらチェックを付けてください。</p>':'<p class="iv-note">「AIで反映」をすると、ここに確認すべき質問が出ます。</p>'}
+  <h5>まだ入力されていない項目（${n}件）</h5>${n?rep.sections.map(r=>`<div class="iv-miss-sec"><b>${E(r.section.label)}（${r.items.length}件）</b><div>${r.items.map(it=>`<button type="button" class="iv-chip" data-completion-section="${E(it.sectionId)}" data-completion-source="${E(it.source||'')}" data-completion-field="${E(it.fieldId||'')}" data-completion-block="${E(it.block||'')}">${E(it.label)}</button>`).join('')}</div></div>`).join('')+'<p class="iv-note">項目を押すと、その入力欄へ移動します。</p>':'<p>すべて入力済みです。</p>'}`}
+function draw(){const a=selectedAssessment();const d=dock(),m=document.getElementById('ivMini');
+  if(!open||!a||activeTab!=='sheet'){d.hidden=true;m.hidden=!(recording());updState();return}
+  d.hidden=mini;m.hidden=!mini;
+  const v=ivOf(a)||{text:''},sameA=!recA||recA===a;
+  const body=tab==='rec'?`
+    <div class="iv-row">${recording()?`<button type="button" class="iv-btn rec" data-iv="stop">■ 停止</button>`:`<button type="button" class="iv-btn" data-iv="start" ${SR?'':'disabled'}>● 録音開始</button>`}
+      <span class="iv-note" style="margin:0">${recording()?(sameA?'話した内容が下に文字で残ります。':'別の利用者の記録に録音中です。'):'面談を始めるときに押してください。'}</span></div>
+    ${SR?'':'<div class="iv-warn">このブラウザは対応していません。iPadのSafari、パソコンのChrome・Edgeで使えます。下の欄に文字起こしを貼り付けることはできます。</div>'}
+    <textarea id="ivText" placeholder="録音を始めると、ここに文字が入ります。直接書き足したり、ほかで文字にしたものを貼り付けたりもできます。">${E(v.text||'')}</textarea>
+    <div class="iv-interim" id="ivInterim" aria-live="polite">${E(interim?'…'+interim:'')}</div>
+    <div class="iv-warn">・音声は文字にするため、iPad（Safari）ではApple、Chrome・EdgeではGoogle・Microsoftのサーバーで処理されます。録音のファイルは残りません。<br>・ネット接続が必要です。画面を消したりほかのアプリに切り替えたりすると止まります（戻ると自動で再開します）。<br>・面談前に、利用者・家族に記録することの同意を得てください。</div>
+    <div class="iv-row" style="margin-top:8px"><button type="button" class="iv-btn sub" data-iv="go-ai">次へ：AIで各項目に反映 →</button></div>`
+  :tab==='ai'?`
+    <ol style="margin:0;padding-left:20px;font-size:14.5px">
+      <li>依頼文をコピーします（氏名・住所・電話番号は自動で伏せます）。<div class="iv-ai" style="margin:6px 0 10px"><button type="button" class="iv-btn" data-iv="copy">AIへの依頼文をコピー</button></div></li>
+      <li>ご自身のAI（Claude・ChatGPT・Gemini・Copilot など）に貼り付けて送信します。</li>
+      <li>返ってきた回答（枠の右上の「コピー」）を下に貼り付け、確認します。</li></ol>
+    <textarea id="ivAns" placeholder="AIの回答をここに貼り付け"></textarea>
+    <div class="iv-row" style="margin-top:8px"><button type="button" class="iv-btn" data-iv="apply">反映する内容を確認</button></div>
+    <div class="iv-warn">伏せられるのは、アセスメントに入力済みの氏名・家族の氏名・住所・電話番号だけです。録音の中のほかの固有名詞（病院名・地名・知人の名前など）は、コピーする前に「録音」タブの文字を確認して消すか置き換えてください。</div>
+    ${(v.text||'').trim()?'':'<p class="iv-note">まだ聞き取りの記録がありません。「録音」タブで録音するか、文字を貼り付けてください。</p>'}`
+  :missingHtml(a);
+  d.innerHTML=`<div class="iv-head"><span class="iv-title">🎙 聞き取り</span><span class="iv-state" id="ivState"></span>
+      <button type="button" class="iv-x" data-iv="min" aria-label="小さくする" title="小さくする">—</button><button type="button" class="iv-x" data-iv="close" aria-label="閉じる" title="閉じる">✕</button></div>
+    <div class="iv-tabs" role="tablist">${[['rec','① 録音'],['ai','② AIで反映'],['miss','③ 聞き漏れ']].map(([k,l])=>`<button type="button" role="tab" class="iv-tab" data-iv-tab="${k}" aria-selected="${tab===k}">${l}</button>`).join('')}</div>
+    <div class="iv-body">${body}</div>`;
+  updState();updOpenBtn();
+  const ta=document.getElementById('ivText');if(ta&&tab==='rec')ta.scrollTop=ta.scrollHeight}
+function updOpenBtn(){const b=document.getElementById('ivOpenBtn');if(b){b.classList.toggle('recording',recording());b.textContent=recording()?'● 聞き取り中':'🎙 聞き取り'}}
+
+document.addEventListener('click',async e=>{const t=e.target;
+  const ob=t.closest('#ivOpenBtn');if(ob){open=true;mini=false;draw();return}
+  if(!t.closest('#ivDock'))return;
+  const tb=t.closest('[data-iv-tab]');if(tb){tab=tb.dataset.ivTab;draw();return}
+  const ch=t.closest('.iv-chip');if(ch){mini=true;draw();try{jumpToCompletionTarget(ch)}catch(err){}return}
+  const b=t.closest('[data-iv]');if(!b)return;const k=b.dataset.iv,a=selectedAssessment();
+  if(k==='start')startRec();
+  else if(k==='stop')stopRec();
+  else if(k==='min'){mini=true;draw()}
+  else if(k==='close'){if(recording()&&!(await ask('録音中です。録音を止めて閉じますか？')))return;if(recording())stopRec();open=false;draw()}
+  else if(k==='go-ai'){tab='ai';draw()}
+  else if(k==='copy'){if(!a)return;if(!curText().trim()){msg('聞き取りの記録がまだありません。');return}L().copyText(buildPrompt(a),'依頼文をコピーしました。AIに貼り付けて送信してください。')}
+  else if(k==='apply')applyAnswer()});
+document.addEventListener('input',e=>{const t=e.target;if(t.id==='ivText'){const a=selectedAssessment();if(!a)return;const v=ivEnsure(a);v.text=t.value;v.updatedAt=new Date().toISOString();touch(a)}
+  if(t.closest&&t.closest('#ivDock'))e.stopPropagation()},true);
+document.addEventListener('change',e=>{const t=e.target;if(t.dataset&&t.dataset.ivQ!=null){const a=selectedAssessment(),v=a&&ivOf(a);if(v&&v.questions[+t.dataset.ivQ]){v.questions[+t.dataset.ivQ].done=t.checked;touch(a);t.closest('.iv-q').classList.toggle('done',t.checked)}}
+  if(t.closest&&t.closest('#ivDock'))e.stopPropagation()},true);
+
+/* ---- V8.0 への組み込み：「作成状況」の横にボタン ---- */
+const origRender=render;
+render=function(){const r=origRender.apply(this,arguments);
+  try{const c=document.getElementById('completionOpenBtn');if(c&&!document.getElementById('ivOpenBtn')){const b=document.createElement('button');b.type='button';b.className='secondary iv-open-btn';b.id='ivOpenBtn';b.title='面談を録音しながら文字にし、AIで各項目に反映します';c.insertAdjacentElement('afterend',b)}updOpenBtn()}catch(e){}
+  if(!selectedAssessment()&&recording())stopRec();
+  if(open||recording())draw();return r};
+window.addEventListener('pagehide',()=>{if(recording()){want=false;try{rec.stop()}catch(e){}}});
+try{render()}catch(e){console.warn(e)}
+})();
+</script>
 
 <!-- ===== iPad対応・端末内の自動一時保存 ===== -->
 <style id="autosave-style">
