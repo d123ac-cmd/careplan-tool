@@ -11818,7 +11818,8 @@ const sumTxt=c=>JSON.stringify({阻害要因:c.sum.factors.map((f,i)=>f?CIR[i]+f
 /* どのAI（Claude・ChatGPT・Gemini・Copilot など）でも同じ形で答えられるよう、役割・作業・ルール・出力形式を明確に分けた依頼文にする */
 const OUTRULE=`【出力形式（厳守）】
 - 回答は下の「出力の形」と同じ構造のJSONを1つだけ出力する。
-- 前置き・あいさつ・解説・見出し・表・箇条書き・Markdown記号（\`\`\` や ** など）は一切書かない。最初の文字は { 、最後の文字は } にする。
+- JSONは \`\`\`json で始まり \`\`\` で終わるコードブロックの中に書く（記号が崩れずにコピーできるようにするため）。
+- コードブロックの外には、前置き・あいさつ・解説・見出し・表・箇条書きを一切書かない。
 - キー名は例のとおり半角英字のまま変えない。値は日本語で書く。
 - 文字列はすべて半角のダブルクォート " で囲む。文字列の中で改行したいときは実際に改行せず \\n と書く。
 - 該当がない項目も省略せず、空文字 "" や空配列 [] を入れる。
@@ -11949,11 +11950,41 @@ function repairJson(x){x=x.replace(/[“”„‟″＂]/g,'"').replace(/[\u00a0
     const m=/^(-?\d+(\.\d+)?|true|false|null)/.exec(x.slice(i));if(m){o+=m[0];i+=m[0].length-1;afterVal=true;continue}
     o+=ch}
   return o}
-function parseAnswer(t){t=String(t||'');const cands=[],re=/```[a-zA-Z]*\s*([\s\S]*?)```/g;let m,last;while((m=re.exec(t)))cands.push(m[1]);cands.push(t.replace(/```[a-zA-Z]*/g,''));
+/* 最後の手段：記号が大きく崩れた回答でも読む寛容な読み取り
+   （[ ] が消えて "f":1,2,5 や "needs":{…},{…} になったもの、値が空の "f":, 、“ ” 引用符など） */
+function looseParse(src){const x=src.replace(/[“”„‟″＂]/g,'"').replace(/[  -​　﻿]/g,' ');let i=0;const L=x.length;
+  const OPEN={'{':'{','｛':'{','[':'[','［':'['},CLOSE={'}':'}','｝':'}',']':']','］':']'},COLON=':：',COMMA=',，';
+  const ws=()=>{while(i<L&&/\s/.test(x[i]))i++};const peek=()=>{ws();return x[i]};
+  function strAt(){/* i は " の位置 */i++;let o='';while(i<L){const ch=x[i];
+      if(ch==='\\'){const n=x[i+1];i+=2;o+=n==='n'?'\n':n==='t'?'\t':n==='r'?'':n==='u'?(()=>{const h=x.substr(i,4);i+=4;return String.fromCharCode(parseInt(h,16)||32)})():(n??'');continue}
+      if(ch==='"'){let j=i+1;while(j<L&&/\s/.test(x[j]))j++;const n=x[j];if(j>=L||COLON.includes(n)||COMMA.includes(n)||CLOSE[n]){i++;return o}}
+      o+=ch;i++}return o}
+  function keyAhead(){const s0=i;ws();let ok=false;if(x[i]==='"'){strAt();ws();ok=COLON.includes(x[i])}else{const m=/^[A-Za-z_][\w]*\s*[:：]/.exec(x.slice(i,i+40));ok=!!m}i=s0;return ok}
+  function bare(){let o='';while(i<L&&!COMMA.includes(x[i])&&!CLOSE[x[i]])o+=x[i++];o=o.trim();
+    if(/^-?\d+(\.\d+)?$/.test(o))return +o;if(o==='true')return true;if(o==='false')return false;if(o==='null')return null;return o}
+  function val(){const c=peek();if(c==null)return '';if(c==='"')return strAt();if(OPEN[c]==='{')return obj();if(OPEN[c]==='[')return arr();if(COMMA.includes(c)||CLOSE[c])return '';return bare()}
+  function obj(){i++;const o={};for(;;){const c=peek();if(c==null)return o;if(CLOSE[c]){if(CLOSE[c]==='}')i++;return o}if(COMMA.includes(c)){i++;continue}
+      let k;if(c==='"')k=strAt();else{let t='';while(i<L&&!COLON.includes(x[i])&&!CLOSE[x[i]]&&!COMMA.includes(x[i]))t+=x[i++];k=t.trim()}
+      ws();if(COLON.includes(x[i]))i++;else{o[k]='';continue}
+      const vals=[val()];
+      for(;;){const s0=i,c2=peek();if(!COMMA.includes(c2))break;i++;const c3=peek();if(c3==null||CLOSE[c3]||keyAhead()){i=s0;break}vals.push(val())}
+      o[k]=vals.length>1?vals.filter(v=>v!==''):vals[0]}}
+  function arr(){i++;const a=[];for(;;){const c=peek();if(c==null)return a;if(CLOSE[c]){i++;return a}if(COMMA.includes(c)){i++;continue}
+      if(OPEN[c]==='{'||c==='"'||OPEN[c]==='['){a.push(val());continue}const v=bare();if(v!=='')a.push(v);else i++}}
+  ws();while(i<L&&!OPEN[x[i]])i++;if(i>=L)throw new Error('JSONが見つかりません');return val()}
+/* 配列のはずの所が1つだけ・文字・空 になっているのを配列に直す */
+const ARRK=new Set(['factors','needs','t2','shorts','services','f']);
+function fixShapes(v,k){if(Array.isArray(v))return v.map(e=>fixShapes(e));
+  if(v&&typeof v==='object'){const o={};for(const [kk,vv] of Object.entries(v))o[kk]=fixShapes(vv,kk);if(ARRK.has(k))return [o];return o}
+  if(ARRK.has(k)){if(v===''||v==null)return [];if(k==='f'&&typeof v==='string')return v.split(/[,，、\s]+/).filter(Boolean).map(z=>CIR.includes(z)?CIR.indexOf(z)+1:z);return [v]}
+  return v}
+function parseAnswer(t){return fixShapes(parseAnswer0(t))}
+function parseAnswer0(t){t=String(t||'');const cands=[],re=/```[a-zA-Z]*\s*([\s\S]*?)```/g;let m,last;while((m=re.exec(t)))cands.push(m[1]);cands.push(t.replace(/```[a-zA-Z]*/g,''));
   for(const c0 of cands){const i=c0.indexOf('{'),j=c0.lastIndexOf('}');const fw=c0.replace(/｛/g,'{').replace(/｝/g,'}'),i2=fw.indexOf('{'),j2=fw.lastIndexOf('}');
     const base=i>=0&&j>i?c0.slice(i,j+1):(i2>=0&&j2>i2?fw.slice(i2,j2+1):null);if(!base)continue;const tc=x=>x.replace(/,\s*([}\]])/g,'$1');
     const md=mdClean(base);
     for(const x of [base,tc(base),tc(escNl(base)),md,tc(md),tc(escNl(md)),tc(escNl(md.replace(/[“”＂]/g,'"'))),tc(escNl(base.replace(/[“”＂]/g,'"').replace(/：(?=\s*["\[{\d])/g,':').replace(/^\s*\/\/.*$/gm,''))),repairJson(md),repairJson(md.replace(/^\s*\/\/.*$/gm,'')),repairJson(base)]){try{const v=JSON.parse(x);if(v&&typeof v==='object')return v}catch(e){last=e}}}
+  try{const v=looseParse(mdClean(t.replace(/```[a-zA-Z]*/g,'')));if(v&&typeof v==='object'&&Object.keys(v).length)return v}catch(e){}
   throw new Error(last?last.message:'JSONが見つかりません')}
 /* ---- 決定済みサービス（第2表へ自動で入る） ---- */
 const SVC_TYPES=['訪問介護','訪問入浴介護','訪問看護','訪問リハビリテーション','居宅療養管理指導','通所介護','地域密着型通所介護','通所リハビリテーション','認知症対応型通所介護','短期入所生活介護','短期入所療養介護','小規模多機能型居宅介護','定期巡回・随時対応型訪問介護看護','福祉用具貸与','特定福祉用具販売','住宅改修','配食サービス','訪問診療','家族','本人'];
@@ -11983,7 +12014,7 @@ function rFixed(c){const L=fxs(c),needs=c.t2.map((n,i)=>`<option value="${i}">�
 function normT2(a){return (Array.isArray(a)?a:[]).map(n=>{const sh=(Array.isArray(n.shorts)?n.shorts:[]).map(s=>{const sv=(Array.isArray(s.services)?s.services:[]).map(x=>({content:str(x.content),ins:str(x.ins),type:str(x.type),prov:str(x.prov),freq:str(x.freq),period:str(x.period),...(x.fid?{fid:str(x.fid)}:{})}));return {goal:str(s.goal),period:str(s.period),services:sv.length?sv:[blankSvc()]}});return {need:str(n.need),longGoal:str(n.longGoal),longPeriod:str(n.longPeriod),shorts:sh.length?sh:[blankShort()]}})}
 function applySum(c,v){const f=(Array.isArray(v.factors)?v.factors:[]).map(str);
   c.sum={factors:[...f,'','','','','',''].slice(0,6),rows:{},intention:str(v.intention),needs:(Array.isArray(v.needs)?v.needs:[]).map(n=>({outlook:str(n.outlook),need:str(n.need),pri:str(n.pri)}))};
-  for(const [id,,t] of IT){const r=(v.rows||{})[id]||{};const st=toB(r.st);c.sum.rows[id]={st,f:Array.isArray(r.f)?r.f.map(n=>CIR[+n-1]||'').join(''):str(r.f),pr:PR.includes(r.pr)?r.pr:'',note:str(r.note)}}
+  for(const [id,,t] of IT){const r=(v.rows||{})[id]||{};const st=toB(r.st);c.sum.rows[id]={st,f:Array.isArray(r.f)?CIR.filter((z,i)=>r.f.some(n=>+n===i+1||n===z)).join(''):str(r.f),pr:PR.includes(r.pr)?r.pr:'',note:str(r.note)}}
   syncAs(c);c.sumOk=false}
 function applyPlan(c,v){const t=v.t1||{};c.t1={analysis:str(t.analysis),council:str(t.council),policy:str(t.policy),reason:['1','2','3'].includes(str(t.reason))?str(t.reason):'',reasonOther:str(t.reasonOther)};c.t2=normT2(v.t2);fxs(c).forEach(f=>f.to='');syncFixed(c)}
 function hasContent(c,kind){return kind==='sum'?(c.sum.needs.length||c.sum.factors.some(Boolean)):(c.t2.length||c.t1.analysis||c.t1.policy)}
