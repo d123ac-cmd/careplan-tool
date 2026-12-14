@@ -11918,11 +11918,42 @@ function mdClean(x){x=x.replace(/&#x([0-9a-f]+);/gi,(m,h)=>String.fromCodePoint(
     if(nx!=null&&'"\\/bfnrtu'.includes(nx)){o+=ch+nx;i++;continue}/* JSONの正しいエスケープはそのまま */
     /* それ以外（\[ \_ \* \# など）は \ だけ消す */}
   return o}
+/* 崩れたJSONを直す（iPad・スマホのAIアプリからのコピーで起きやすいもの）
+   ・“ ” ＂ などの引用符 → "　・全角の ｛｝［］：， （文字列の外）→ 半角
+   ・文字列の中の " （例：本人は"大丈夫"と話す）→ \"　・文字列の中の改行 → \n
+   ・} { や "…" "…" の間のカンマ抜け、最後の余分なカンマ */
+function repairJson(x){x=x.replace(/[“”„‟″＂]/g,'"').replace(/[\u00a0\u2000-\u200b\u3000\ufeff]/g,' ');
+  const FW={'｛':'{','｝':'}','［':'[','］':']','：':':','，':','};
+  const nextSig=i=>{while(i<x.length&&/\s/.test(x[i]))i++;return i<x.length?x[i]:''};
+  let o='',inS=false,esc=false,afterVal=false,stack=[],expKey=false;
+  for(let i=0;i<x.length;i++){let ch=x[i];
+    if(inS){
+      if(esc){esc=false;o+=ch;continue}
+      if(ch==='\\'){const n=x[i+1];if(n!=null&&'"\\/bfnrtu'.includes(n)){esc=true;o+=ch}else o+='\\\\';continue}
+      if(ch==='"'){const n=nextSig(i+1),top=stack[stack.length-1];
+        const ends=expKey?(n===':'||n==='：'):(n===','||n==='，'||n==='}'||n==='｝'||n===']'||n==='］'||n===''||(n==='"'&&top==='['));
+        if(ends||n===''){inS=false;afterVal=!expKey;o+=ch;continue}
+        o+='\\"';continue}
+      if(ch==='\n'){o+='\\n';continue}if(ch==='\r')continue;if(ch==='\t'){o+='\\t';continue}
+      o+=ch;continue}
+    if(FW[ch])ch=FW[ch];
+    if(/\s/.test(ch)){o+=ch;continue}
+    if(afterVal&&(ch==='"'||ch==='{'||ch==='['||/[\d-]/.test(ch))){o+=',';afterVal=false;if(stack[stack.length-1]==='{')expKey=true}
+    if(ch==='"'){inS=true;o+=ch;continue}
+    if(ch==='{'){stack.push('{');expKey=true;afterVal=false;o+=ch;continue}
+    if(ch==='['){stack.push('[');expKey=false;afterVal=false;o+=ch;continue}
+    if(ch==='}'||ch===']'){stack.pop();o=o.replace(/,\s*$/,'');o+=ch;afterVal=true;expKey=false;continue}
+    if(ch===':'){expKey=false;afterVal=false;o+=ch;continue}
+    if(ch===','){afterVal=false;expKey=stack[stack.length-1]==='{';o+=ch;continue}
+    /* 数値・true/false/null */
+    const m=/^(-?\d+(\.\d+)?|true|false|null)/.exec(x.slice(i));if(m){o+=m[0];i+=m[0].length-1;afterVal=true;continue}
+    o+=ch}
+  return o}
 function parseAnswer(t){t=String(t||'');const cands=[],re=/```[a-zA-Z]*\s*([\s\S]*?)```/g;let m,last;while((m=re.exec(t)))cands.push(m[1]);cands.push(t.replace(/```[a-zA-Z]*/g,''));
   for(const c0 of cands){const i=c0.indexOf('{'),j=c0.lastIndexOf('}');const fw=c0.replace(/｛/g,'{').replace(/｝/g,'}'),i2=fw.indexOf('{'),j2=fw.lastIndexOf('}');
     const base=i>=0&&j>i?c0.slice(i,j+1):(i2>=0&&j2>i2?fw.slice(i2,j2+1):null);if(!base)continue;const tc=x=>x.replace(/,\s*([}\]])/g,'$1');
     const md=mdClean(base);
-    for(const x of [base,tc(base),tc(escNl(base)),md,tc(md),tc(escNl(md)),tc(escNl(md.replace(/[“”＂]/g,'"'))),tc(escNl(base.replace(/[“”＂]/g,'"').replace(/：(?=\s*["\[{\d])/g,':').replace(/^\s*\/\/.*$/gm,'')))]){try{const v=JSON.parse(x);if(v&&typeof v==='object')return v}catch(e){last=e}}}
+    for(const x of [base,tc(base),tc(escNl(base)),md,tc(md),tc(escNl(md)),tc(escNl(md.replace(/[“”＂]/g,'"'))),tc(escNl(base.replace(/[“”＂]/g,'"').replace(/：(?=\s*["\[{\d])/g,':').replace(/^\s*\/\/.*$/gm,''))),repairJson(md),repairJson(md.replace(/^\s*\/\/.*$/gm,'')),repairJson(base)]){try{const v=JSON.parse(x);if(v&&typeof v==='object')return v}catch(e){last=e}}}
   throw new Error(last?last.message:'JSONが見つかりません')}
 /* ---- 決定済みサービス（第2表へ自動で入る） ---- */
 const SVC_TYPES=['訪問介護','訪問入浴介護','訪問看護','訪問リハビリテーション','居宅療養管理指導','通所介護','地域密着型通所介護','通所リハビリテーション','認知症対応型通所介護','短期入所生活介護','短期入所療養介護','小規模多機能型居宅介護','定期巡回・随時対応型訪問介護看護','福祉用具貸与','特定福祉用具販売','住宅改修','配食サービス','訪問診療','家族','本人'];
