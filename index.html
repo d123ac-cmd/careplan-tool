@@ -11659,6 +11659,16 @@ body.cp-open #cpPanel{display:block}
 #cpPanel .cp-scroll{overflow-x:auto}
 #cpPanel .cp-paper>table{min-width:0!important;table-layout:auto!important}
 #cpPanel .cp-fx{width:84px}
+#cpPanel .cp-fchips{display:grid;grid-template-columns:repeat(3,auto);gap:4px;justify-content:start}
+#cpPanel .cp-fc{min-height:34px;min-width:34px;padding:0;border-radius:50%;font-size:16px;font-weight:700;border:1.5px solid #cfc8ba;background:#fff;color:#5d6866;box-shadow:none;transform:none}
+#cpPanel .cp-fc.empty{opacity:.45}
+#cpPanel .cp-fc.on{background:var(--primary);border-color:var(--primary);color:#fff;opacity:1}
+#cpPanel .cp-cb{display:inline-flex;align-items:center;min-height:26px;padding:0 9px;margin:4px 0 0;font-size:11.5px;font-weight:700;border-radius:999px;border:1px solid #cfe3da;background:#f6faf7;color:var(--primary-dark);box-shadow:none;transform:none;vertical-align:middle}
+#cpPanel .cp-cb:hover{background:var(--soft);border-color:var(--primary)}
+#cpPanel .cp-cb.done{background:var(--primary);border-color:var(--primary);color:#fff}
+#cpPanel th .cp-cb{display:flex;width:max-content;margin-top:6px}
+#cpPanel .cp-hdr .cp-cb{margin:0 0 0 8px;min-height:22px;font-size:11px}
+#cpPanel .cp-t2 td .cp-cb{display:flex;width:max-content;margin-top:4px}
 #cpPanel .cp-src{display:block;margin-top:3px;font-size:11px;color:var(--primary-dark)}
 #cpPanel .cp-src.warn{color:#b45309;font-weight:700}
 #cpPanel .cp-confirm{display:flex;gap:18px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:18px 0;padding:16px;border:2px dashed #c9ced6;border-radius:12px;background:#fff}
@@ -11734,6 +11744,14 @@ const ctl=(k,t,o,v)=>{v=v??G(cp(),k)??'';
   if(t==='sel'){const list=!v||o.includes(v)?o:[...o,v];return `<select data-cpk="${k}"><option value="">‐</option>${list.map(x=>`<option${x===v?' selected':''}>${E(x)}</option>`).join('')}</select>`}
   if(t==='ta')return `<textarea data-cpk="${k}" rows="3">${E(v)}</textarea>`;
   return `<input type="${t||'text'}" data-cpk="${k}" value="${E(v)}">`};
+/* 要因：阻害要因の番号（①〜⑥）をボタンで選ぶ。保存は「①③」のような文字のまま */
+const fSel=v=>CIR.filter(n=>str(v).includes(n));
+const fChips=(c,id)=>{const sel=fSel(c.sum.rows[id]&&c.sum.rows[id].f);
+  return `<div class="cp-fchips" role="group" aria-label="要因">${CIR.map((n,i)=>{const t=c.sum.factors[i],on=sel.includes(n);
+    return `<button type="button" class="cp-fc${on?' on':''}${t?'':' empty'}" data-cp-f="${id}" data-n="${n}" aria-pressed="${on}" title="${E(t?n+' '+t:n+'（阻害要因が未記入）')}">${n}</button>`}).join('')}</div>`};
+function refreshChips(c){document.querySelectorAll('#cpPanel .cp-fc').forEach(b=>{const i=CIR.indexOf(b.dataset.n),t=c.sum.factors[i];b.classList.toggle('empty',!t);b.title=t?b.dataset.n+' '+t:b.dataset.n+'（阻害要因が未記入）'})}
+function unconfirmUI(c){if(!c.sumOk)return;c.sumOk=false;const ok=document.getElementById('cpOk');if(ok){ok.checked=false;document.getElementById('cpStamp').classList.remove('on');document.getElementById('cpToPlan').disabled=true}}
+const CB=(attr,label)=>`<button type="button" class="cp-cb no-print" ${attr} title="この欄をコピー" aria-label="${E(label||'この欄')}をコピー">コピー</button>`;
 const MK=(list,v)=>list.map(x=>`<span class="mk${x===v?' on':''}">${x}</span>`).join('・');
 
 const AIS=['Claude','ChatGPT','Gemini','Copilot'];
@@ -11747,17 +11765,20 @@ function rSum(c){seedRows(c);syncAs(c);const a=selectedAssessment();
   return `${aiBox('sum')}<p class="cp-note">AIの下書きは必ず確認・修正してください。修正すると確認印が外れます。</p>
   <div class="cp-paper"><h4>課題整理総括表<small>利用者名　${E(a.basic?.name||'')}　殿　／　作成日　${E(wa(planInfo(c).createDate))}</small></h4>
   <table><tr><th>自立した日常生活の阻害要因（心身の状態、環境等）</th></tr><tr><td><div class="cp-fac">${c.sum.factors.map((v,i)=>`<label><b>${CIR[i]}</b>${ctl('sum.factors.'+i)}</label>`).join('')}</div></td></tr></table>
-  <div class="cp-scroll" style="margin-top:10px"><table style="min-width:760px"><thead><tr><th>状況の事実</th><th>現在</th><th>要因</th><th>改善／維持の可能性</th><th>備考（状況・支援内容等）</th></tr></thead><tbody>${IT.map(([id,l,t])=>`<tr><th>${l}</th><td>${ctl('sum.rows.'+id+'.st','sel',opt(t))}<span id="cpSrc-${id}">${srcNote(c,id)}</span></td><td><input class="cp-fx" data-cpk="sum.rows.${id}.f" value="${E(c.sum.rows[id].f)}" placeholder="①③"></td><td>${ctl('sum.rows.'+id+'.pr','sel',PR)}</td><td>${ctl('sum.rows.'+id+'.note')}</td></tr>`).join('')}</tbody></table></div>
+  <div class="cp-scroll" style="margin-top:10px"><table style="min-width:760px"><thead><tr><th>状況の事実</th><th>現在</th><th>要因</th><th>改善／維持の可能性</th><th>備考（状況・支援内容等）</th></tr></thead><tbody>${IT.map(([id,l,t])=>`<tr><th>${l}</th><td>${ctl('sum.rows.'+id+'.st','sel',opt(t))}<span id="cpSrc-${id}">${srcNote(c,id)}</span></td><td>${fChips(c,id)}</td><td>${ctl('sum.rows.'+id+'.pr','sel',PR)}</td><td>${ctl('sum.rows.'+id+'.note')}</td></tr>`).join('')}</tbody></table></div>
   <table style="margin-top:10px"><tr><th>利用者及び家族の生活に対する意向</th></tr><tr><td>${ctl('sum.intention','ta')}</td></tr></table>
   <div class="cp-scroll" style="margin-top:10px"><table style="min-width:700px"><thead><tr><th style="width:45%">見通し</th><th>生活全般の解決すべき課題（ニーズ）【案】</th><th style="width:80px">優先順位</th><th style="width:60px"></th></tr></thead><tbody>${c.sum.needs.map((n,i)=>`<tr><td>${ctl(`sum.needs.${i}.outlook`,'ta')}</td><td>${ctl(`sum.needs.${i}.need`,'ta')}</td><td>${ctl(`sum.needs.${i}.pri`)}</td><td><button type="button" class="secondary mini" data-cp-act="delNeed" data-i="${i}">削除</button></td></tr>`).join('')||'<tr><td colspan="4">ニーズ案がまだありません。</td></tr>'}</tbody></table></div>
   <button type="button" class="secondary mini" data-cp-act="addNeed" style="min-height:36px;font-size:14px;margin-top:10px">＋ ニーズ案を追加</button></div>
   <div class="cp-bar"><button type="button" class="secondary" data-cp-act="printSum">🖨️ 総括表を印刷</button><button type="button" class="secondary" data-cp-act="dlSum">Word用に保存（HTML）</button></div>
   <div class="cp-confirm"><label><input type="checkbox" id="cpOk" ${c.sumOk?'checked':''}>ケアマネジャーとして総括表の内容を確認しました</label><div class="cp-stamp ${c.sumOk?'on':''}" id="cpStamp">確認</div><button type="button" class="cp-red" data-cp-step="plan" id="cpToPlan" ${c.sumOk?'':'disabled'}>居宅サービス計画書の作成へ →</button></div>`}
 
-function hdr1(c){const b=selectedAssessment().basic||{},p=planInfo(c),lv=half(b.careLevel||''),m=/^要介護(\d)$/.exec(lv),ag=age(b.birthDate,p.createDate);
-  return `<div class="cp-hdr" id="cpHdr"><div><span>利用者名</span>${E(b.name||'')}　殿</div><div><span>生年月日</span>${E(wa(b.birthDate))}${ag!==''?`（${ag}歳）`:''}</div><div><span>住所</span>${E(b.address||'')}</div><div><span>居宅サービス計画作成者氏名</span>${E(p.planner)}</div><div style="grid-column:1/-1"><span>居宅介護支援事業者・事業所名及び所在地</span>${E(p.office)}</div><div><span>計画作成（変更）日</span>${E(wa(p.createDate))}</div><div><span>初回居宅サービス計画作成日</span>${E(wa(p.firstDate))}</div><div><span>認定日</span>${E(wa(b.certDate))}</div><div><span>認定の有効期間</span>${E(wa(b.certStart))}〜${E(wa(b.certEnd))}</div><div style="grid-column:1/-1"><span>要介護状態区分</span>${m||!lv?'要介護 '+MK(['1','2','3','4','5'],m?m[1]:''):E(lv)}</div></div>`}
+function hdr1(c,ui){const b=selectedAssessment().basic||{},p=planInfo(c),lv=half(b.careLevel||''),m=/^要介護(\d)$/.exec(lv),ag=age(b.birthDate,p.createDate);
+  const items=[['利用者名',E(b.name||'')+'　殿',b.name||''],['生年月日',E(wa(b.birthDate))+(ag!==''?`（${ag}歳）`:''),wa(b.birthDate)],['住所',E(b.address||''),b.address||''],['居宅サービス計画作成者氏名',E(p.planner),p.planner],
+    ['居宅介護支援事業者・事業所名及び所在地',E(p.office),p.office,1],['計画作成（変更）日',E(wa(p.createDate)),wa(p.createDate)],['初回居宅サービス計画作成日',E(wa(p.firstDate)),wa(p.firstDate)],['認定日',E(wa(b.certDate)),wa(b.certDate)],
+    ['認定の有効期間',E(wa(b.certStart))+'〜'+E(wa(b.certEnd)),(b.certStart||b.certEnd)?wa(b.certStart)+'〜'+wa(b.certEnd):''],['要介護状態区分',m||!lv?'要介護 '+MK(['1','2','3','4','5'],m?m[1]:''):E(lv),lv,1]];
+  return `<div class="cp-hdr" id="cpHdr">${items.map(([l,h,t,full])=>`<div${full?' style="grid-column:1/-1"':''}><span>${l}</span>${h}${ui?CB(`data-cp-txt="${E(t)}"`,l):''}</div>`).join('')}</div>`}
 const h4sub=c=>{const p=planInfo(c);return `作成年月日　${E(wa(p.createDate))}　　${MK(['初回','紹介','継続'],p.status)}　　${MK(['認定済','申請中'],p.certState)}`};
-const ce=(c,p,ui)=>{const v=G(c,p)??'';return ui?`<div class="ce" contenteditable="plaintext-only" data-cpp="${p}">${E(v)}</div>`:E(v).replace(/\n/g,'<br>')};
+const ce=(c,p,ui)=>{const v=G(c,p)??'';return ui?`<div class="ce" contenteditable="plaintext-only" data-cpp="${p}">${E(v)}</div>${CB(`data-cp-cpy="${p}"`)}`:E(v).replace(/\n/g,'<br>')};
 function t2Rows(c,ui){let h='';
   c.t2.forEach((n,ni)=>{const N=n.shorts.reduce((x,s)=>x+s.services.length,0);
     n.shorts.forEach((s,si)=>{const M=s.services.length;
@@ -11773,8 +11794,8 @@ function rPlan(c){if(!c.sumOk)return `<div class="cp-lock"><h3>課題整理総�
   return `<div class="cp-info">${f('createDate','計画作成（変更）日','date')}${f('firstDate','初回居宅サービス計画作成日','date')}${f('status','計画の区分','sel',['初回','紹介','継続'])}${f('certState','認定状況','sel',['認定済','申請中'])}${f('planner','計画作成者氏名')}${f('office','事業所名及び所在地')}</div>
   ${rFixed(c)}
   ${aiBox('plan')}
-  <div class="cp-paper"><h4>第1表　居宅サービス計画書（1）<small id="cpH4">${h4sub(c)}</small></h4>${hdr1(c)}
-  <table class="cp-t1"><tr><th>利用者及び家族の生活に対する意向を踏まえた課題分析の結果</th><td>${ctl('t1.analysis','ta')}</td></tr><tr><th>介護認定審査会の意見及びサービスの種類の指定</th><td>${ctl('t1.council','ta')}</td></tr><tr><th>総合的な援助の方針</th><td>${ctl('t1.policy','ta')}</td></tr><tr><th>生活援助中心型の算定理由</th><td>${ctl('t1.reason','sel',['1','2','3'])}<small>1:一人暮らし　2:家族等が障害、疾病等　3:その他（下欄に理由）</small><div style="margin-top:6px">${ctl('t1.reasonOther')}</div></td></tr></table></div>
+  <div class="cp-paper"><h4>第1表　居宅サービス計画書（1）<small id="cpH4">${h4sub(c)}</small></h4>${hdr1(c,true)}
+  <table class="cp-t1"><tr><th>利用者及び家族の生活に対する意向を踏まえた課題分析の結果${CB('data-cp-cpy="t1.analysis"','利用者及び家族の生活に対する意向を踏まえた課題分析の結果')}</th><td>${ctl('t1.analysis','ta')}</td></tr><tr><th>介護認定審査会の意見及びサービスの種類の指定${CB('data-cp-cpy="t1.council"','介護認定審査会の意見及びサービスの種類の指定')}</th><td>${ctl('t1.council','ta')}</td></tr><tr><th>総合的な援助の方針${CB('data-cp-cpy="t1.policy"','総合的な援助の方針')}</th><td>${ctl('t1.policy','ta')}</td></tr><tr><th>生活援助中心型の算定理由${CB('data-cp-cpy="t1.reason"','生活援助中心型の算定理由')}</th><td>${ctl('t1.reason','sel',['1','2','3'])}<small>1:一人暮らし　2:家族等が障害、疾病等　3:その他（下欄に理由）</small><div style="margin-top:6px">${ctl('t1.reasonOther')}</div></td></tr></table></div>
   <div class="cp-paper"><h4>第2表　居宅サービス計画書（2）<small>利用者名　${E(selectedAssessment().basic?.name||'')}　殿</small></h4>
   <div class="cp-scroll"><table class="cp-t2">${T2H}<tbody id="cpT2body">${t2Rows(c,true)||'<tr><td colspan="11">まだ作成されていません。AIの回答を反映するか、下のボタンでニーズを追加してください。</td></tr>'}</tbody></table></div>
   <p style="font-size:13px;margin:8px 0 0">※1「保険給付の対象となるかどうかの区分」について、保険給付対象内サービスについては○印を付す。<br>※2「当該サービス提供を行う事業所」について記入する。</p>
@@ -11987,6 +12008,14 @@ document.addEventListener('click',async e=>{if(!isOpen||!e.target.closest('#cpPa
     /* コピーするだけ（AIのサイトには接続しない） */
     copyText(t,`依頼文をコピーしました。${name==='その他のAI'?'使うAI':name}の入力欄に貼り付けて送信してください。`);return}
   const cpy=e.target.closest('[data-cp-copy]');if(cpy){copyText(cpy.dataset.cpCopy==='sum'?pSum():pPlan(c),'依頼文をコピーしました。使うAIの入力欄に貼り付けて送信してください。');return}
+  const fc=e.target.closest('[data-cp-f]');if(fc){const id=fc.dataset.cpF,n=fc.dataset.n,r=c.sum.rows[id];if(!r)return;
+    const sel=fSel(r.f),nx=sel.includes(n)?sel.filter(x=>x!==n):[...sel,n];r.f=CIR.filter(x=>nx.includes(x)).join('');
+    const on=nx.includes(n);fc.classList.toggle('on',on);fc.setAttribute('aria-pressed',on);unconfirmUI(c);commit();return}
+  const cb=e.target.closest('[data-cp-cpy],[data-cp-txt]');if(cb){let v;
+    if(cb.dataset.cpCpy){const p=cb.dataset.cpCpy;v=str(G(c,p));if(p==='t1.reason'&&v){const r=RS.find(x=>x[0]===v);v=v+'. '+(r?r[1]:'')+(c.t1.reasonOther?'（'+c.t1.reasonOther+'）':'')}}
+    else v=cb.dataset.cpTxt;
+    if(!v){toast('この欄は空です。');return}
+    copyText(v,'コピーしました。');cb.classList.add('done');cb.textContent='✓';setTimeout(()=>{cb.classList.remove('done');cb.textContent='コピー'},1200);return}
   const ap=e.target.closest('[data-cp-apply]');if(ap){const kind=ap.dataset.cpApply,ta=document.getElementById('cpPaste-'+kind);let v;
     try{v=parseAnswer(ta.value)}catch(err){cpMsg('AIの回答を読み取れませんでした。回答全体をコピーして貼り付けてください。\n（'+err.message+'）');return}
     if(hasContent(c,kind)&&!(await cpAsk('現在の内容をAIの回答で置き換えます。よろしいですか？')))return;
@@ -12018,8 +12047,9 @@ document.addEventListener('input',e=>{if(!isOpen||!e.target.closest('#cpPanel'))
   if(t.id==='cpOk'){c.sumOk=t.checked;commit();document.getElementById('cpStamp').classList.toggle('on',t.checked);document.getElementById('cpToPlan').disabled=!t.checked;return}
   if(t.dataset.cpk){const k=t.dataset.cpk;P(c,k,t.value);
     {const m=/^sum\.rows\.(\w+)\.st$/.exec(k);if(m){const d=fromAs(m[1]),r=c.sum.rows[m[1]];r.stManual=!!d&&t.value!==d;const el=document.getElementById('cpSrc-'+m[1]);if(el)el.innerHTML=srcNote(c,m[1])}}
+    if(k.startsWith('sum.factors.'))refreshChips(c);
     if(k.startsWith('sum.')&&c.sumOk){c.sumOk=false;const ok=document.getElementById('cpOk');if(ok){ok.checked=false;document.getElementById('cpStamp').classList.remove('on');document.getElementById('cpToPlan').disabled=true}}
-    if(k.startsWith('plan.')){const h=document.getElementById('cpHdr');if(h)h.outerHTML=hdr1(c);const s=document.getElementById('cpH4');if(s)s.innerHTML=h4sub(c)}
+    if(k.startsWith('plan.')){const h=document.getElementById('cpHdr');if(h)h.outerHTML=hdr1(c,true);const s=document.getElementById('cpH4');if(s)s.innerHTML=h4sub(c)}
     commit();return}
   if(t.dataset.cpf){const [i,k]=t.dataset.cpf.split('.'),f=fxs(c)[+i];if(!f)return;f[k]=t.value;
     if(k==='type'&&NONINS.test(t.value)&&f.ins==='○'){f.ins='';const s=t.closest('tr').querySelector('[data-cpf$=".ins"]');if(s)s.value=''}
