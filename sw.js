@@ -1,8 +1,8 @@
-/* ケアプランツール：オフライン用（版 20261214162843）
+/* ケアプランツール：オフライン用（版 20261215165340）
    ツール本体のファイルだけを端末に保存する。入力した利用者のデータには一切触れない。
    開くときは端末に保存した版をすぐに表示し（電波がなくても開ける）、
    ネットにつながっていれば裏で最新版を取り込んで、次に開いたときから新しい版になる。 */
-const CACHE='careplan-tool-20261214162843';
+const CACHE='careplan-tool-20261215165340';
 const FILES=['./','./index.html','./manifest.webmanifest','./apple-touch-icon.png','./icon-192.png','./icon-512.png'];
 const SHELL='./index.html';
 
@@ -51,6 +51,6 @@ self.addEventListener('fetch',e=>{
 self.addEventListener('message',e=>{
   if(e.data==='status')e.waitUntil((async()=>{
     const c=await caches.open(CACHE);const ok=!!(await c.match(SHELL));
-    e.source&&e.source.postMessage({type:'cp-offline',ok,ver:'20261214162843'});
+    e.source&&e.source.postMessage({type:'cp-offline',ok,ver:'20261215165340'});
   })());
 });
