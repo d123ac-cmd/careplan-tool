@@ -2385,7 +2385,7 @@ button.legacy-hospital-choice:focus-visible{outline:2px solid #93c5fd;outline-of
   <div class="wrap hero-inner">
     <div class="hero-brand">
       <h1>ケアプランツール</h1>
-      <p class="sub">アセスメント → 課題整理総括表 → 居宅サービス計画書（第1表・第2表）</p>
+      <p class="sub">アセスメント → 課題整理総括表 → 居宅サービス計画書／介護予防サービス・支援計画書</p>
     </div>
     <div class="hero-actions">
       <button id="guideBtn" class="hero-guide-btn" type="button" data-ui-tooltip="このアプリの基本的な使い方や、入力・保存・印刷の操作方法を確認できます。" aria-describedby="appUiTooltip"><span class="hero-guide-icon" aria-hidden="true">i</span>使い方</button>
@@ -11691,6 +11691,11 @@ body.cp-open #cpPanel{display:block}
 #cpPanel .ce:empty::before{content:"（記入）";color:#aaa}
 #cpPanel .mini{min-height:28px;padding:0 8px;font-size:12px;margin:6px 4px 0 0;border-radius:6px}
 #cpPanel .cp-lock{text-align:center;padding:40px 16px;background:#fff;border:1px solid var(--line);border-radius:12px}
+#cpPanel .cp-mode{display:inline-grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;border-radius:14px;background:#ece8df;margin:0 0 14px;max-width:100%}
+#cpPanel .cp-mode button{display:flex;flex-direction:column;align-items:flex-start;gap:1px;min-height:52px;padding:6px 18px;border:0;border-radius:11px;background:transparent;color:#5d6866;box-shadow:none;transform:none;text-align:left}
+#cpPanel .cp-mode button b{font-size:15px}
+#cpPanel .cp-mode button small{font-size:12px;font-weight:400}
+#cpPanel .cp-mode button[aria-pressed=true]{background:#fff;color:var(--primary-dark);box-shadow:0 1px 4px rgba(0,0,0,.12)}
 @media(max-width:720px){#cpPanel .cp-steps{grid-template-columns:minmax(0,1fr)}}
 </style>
 <script id="careplan-addon">
@@ -11804,11 +11809,14 @@ function rPlan(c){if(!c.sumOk)return `<div class="cp-lock"><h3>課題整理総�
 
 function cpRender(){const host=document.getElementById('cpPanel');if(!host)return;const u=selectedUser(),a=selectedAssessment();
   if(!u||!a){host.innerHTML=`${ubi2WorkspaceTabs('careplan')}<div class="cp-lock">アセスメントを選択してください。</div>`;return}
-  const c=cp();
-  host.innerHTML=`${ubi2WorkspaceTabs('careplan')}<div class="cp-head"><b>${E(u.name||a.basic?.name||'氏名未入力')}</b><span>アセスメント作成日：${E(wa(a.basic?.assessmentDate)||'未入力')}</span><span>このアセスメントの内容から作成します。データはアセスメントと一緒に「保存」ファイルに入ります。</span></div>
+  const c=cp(),md=cpMode(c),modeSw=`<div class="cp-mode" role="group" aria-label="計画書の種類"><button type="button" data-cp-mode="kaigo" aria-pressed="${md==='kaigo'}"><b>要介護</b><small>居宅サービス計画書</small></button><button type="button" data-cp-mode="yobo" aria-pressed="${md==='yobo'}"><b>要支援・事業対象者</b><small>介護予防サービス・支援計画書</small></button></div>`;
+  if(md==='yobo'&&window.cpYobo){host.innerHTML=`${ubi2WorkspaceTabs('careplan')}<div class="cp-head"><b>${E(u.name||a.basic?.name||'氏名未入力')}</b><span>アセスメント作成日：${E(wa(a.basic?.assessmentDate)||'未入力')}</span><span>このアセスメントの内容から作成します。データはアセスメントと一緒に「保存」ファイルに入ります。</span></div>${modeSw}${window.cpYobo.html(c)}`;return}
+  host.innerHTML=`${ubi2WorkspaceTabs('careplan')}<div class="cp-head"><b>${E(u.name||a.basic?.name||'氏名未入力')}</b><span>アセスメント作成日：${E(wa(a.basic?.assessmentDate)||'未入力')}</span><span>このアセスメントの内容から作成します。データはアセスメントと一緒に「保存」ファイルに入ります。</span></div>${modeSw}
   <div class="cp-steps"><button type="button" data-cp-step="sum" aria-pressed="${step==='sum'}"><i>1</i>課題整理総括表</button><button type="button" data-cp-step="plan" aria-pressed="${step==='plan'}" ${c.sumOk?'':'title="総括表の確認後に作成できます"'}><i>2</i>居宅サービス計画書（第1表・第2表）${c.sumOk?'':'<small style="font-weight:400">（総括表の確認後）</small>'}</button></div>
   ${step==='sum'?rSum(c):rPlan(c)}`}
 
+/* 要支援・事業対象者なら介護予防の計画書を最初に出す（切り替えたらその選択を保存） */
+function cpMode(c){return c.mode||(/要支援|事業対象者/.test(selectedAssessment().basic?.careLevel||'')?'yobo':'kaigo')}
 function cpOpen(){isOpen=true;document.body.classList.add('cp-open');cpRender();window.scrollTo(0,0)}
 function cpClose(){if(!isOpen)return;isOpen=false;document.body.classList.remove('cp-open')}
 
@@ -11973,7 +11981,7 @@ function looseParse(src){const x=src.replace(/[“”„‟″＂]/g,'"').replac
       if(OPEN[c]==='{'||c==='"'||OPEN[c]==='['){a.push(val());continue}const v=bare();if(v!=='')a.push(v);else i++}}
   ws();while(i<L&&!OPEN[x[i]])i++;if(i>=L)throw new Error('JSONが見つかりません');return val()}
 /* 配列のはずの所が1つだけ・文字・空 になっているのを配列に直す */
-const ARRK=new Set(['factors','needs','t2','shorts','services','f']);
+const ARRK=new Set(['factors','needs','t2','shorts','services','f','issues','svcs']);
 function fixShapes(v,k){if(Array.isArray(v))return v.map(e=>fixShapes(e));
   if(v&&typeof v==='object'){const o={};for(const [kk,vv] of Object.entries(v))o[kk]=fixShapes(vv,kk);if(ARRK.has(k))return [o];return o}
   if(ARRK.has(k)){if(v===''||v==null)return [];if(k==='f'&&typeof v==='string')return v.split(/[,，、\s]+/).filter(Boolean).map(z=>CIR.includes(z)?CIR.indexOf(z)+1:z);return [v]}
@@ -12065,6 +12073,7 @@ document.addEventListener('click',e=>{
   if(isOpen&&e.target.closest('[data-ubi2-workspace],[data-app-top]')){cpClose()}
 },true);
 document.addEventListener('click',async e=>{if(!isOpen||!e.target.closest('#cpPanel'))return;const c=cp();if(!c)return;
+  const mb=e.target.closest('[data-cp-mode]');if(mb){c.mode=mb.dataset.cpMode;commit();cpRender();return}
   const st=e.target.closest('[data-cp-step]');if(st){if(st.dataset.cpStep==='plan'&&!c.sumOk){cpMsg('課題整理総括表の内容を確認し、確認欄にチェックを入れてください。');return}step=st.dataset.cpStep;cpRender();window.scrollTo(0,0);return}
   const ai=e.target.closest('[data-cp-ai]');if(ai){const t=ai.dataset.cpAi==='sum'?pSum():pPlan(c),name=ai.textContent.trim();
     /* コピーするだけ（AIのサイトには接続しない） */
@@ -12121,11 +12130,247 @@ document.addEventListener('input',e=>{if(!isOpen||!e.target.closest('#cpPanel'))
   if(t.dataset.cpp){P(c,t.dataset.cpp,t.innerText.replace(/\n$/,''));commit()}},true);
 document.addEventListener('change',e=>{if(isOpen&&e.target.closest('#cpPanel'))e.stopPropagation()},true);
 /* 聞き取り機能（interview-addon）からも使う */
-window.cpLib={parseAnswer,copyText,cpDialog,cpAsk,cpMsg};
+window.cpLib={parseAnswer,copyText,cpDialog,cpAsk,cpMsg,
+  /* 介護予防の計画書（yobo-addon）からも使う */
+  E,str,half,iso,wa,age,todayIso,cp,commit,rerender:()=>cpRender(),isOpen:()=>isOpen,toast,asText,OUTRULE,ENDRULE,AIS,MK,CB,printHtml,download,fname,docWrap,br};
 try{render()}catch(e){console.warn(e)}
 })();
 </script>
 <!-- ===== V8.1 追加ここまで ===== -->
+
+<!-- ===== 追加：介護予防サービス・支援計画書（要支援・事業対象者） ===== -->
+<style id="yobo-addon-style">
+#cpPanel .yb-areas{min-width:900px;table-layout:fixed}
+#cpPanel .yb-areas th{text-align:center;font-size:13px}
+#cpPanel .yb-areas tbody th{text-align:left;width:150px;background:#f4f6f5}
+#cpPanel .yb-has{display:flex;gap:6px;margin-bottom:6px}
+#cpPanel .yb-has button{min-height:32px;min-width:44px;padding:0 10px;border-radius:999px;border:1.5px solid #cfc8ba;background:#fff;color:#5d6866;font-weight:700;box-shadow:none;transform:none}
+#cpPanel .yb-has button[aria-pressed=true]{background:var(--primary);border-color:var(--primary);color:#fff}
+#cpPanel .yb-goal{display:grid;grid-template-columns:1fr 1fr;gap:0;border:1.5px solid #111}
+#cpPanel .yb-goal>div{border:.5px solid #111;padding:8px 10px}
+#cpPanel .yb-goal b{display:block;font-size:13px;margin-bottom:4px}
+#cpPanel .yb-plan{min-width:1400px;table-layout:fixed}
+#cpPanel .yb-plan th{text-align:center;font-size:12.5px}
+#cpPanel .yb-cl{display:grid;gap:6px}
+#cpPanel .yb-cl .q{display:grid;grid-template-columns:38px 1fr auto;gap:10px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:#fff}
+#cpPanel .yb-cl .q.hit{border-color:#e0a46f;background:#fdf6ef}
+#cpPanel .yb-cl .q>i{font-style:normal;font-weight:800;color:var(--muted);text-align:right}
+#cpPanel .yb-cl .q small{display:block;color:var(--muted);font-size:12px}
+#cpPanel .yb-cl .yn{display:flex;gap:6px}
+#cpPanel .yb-cl .yn button{min-height:38px;min-width:64px;border-radius:999px;border:1.5px solid #cfc8ba;background:#fff;color:#5d6866;font-weight:700;box-shadow:none;transform:none}
+#cpPanel .yb-cl .yn button[aria-pressed=true]{background:var(--primary);border-color:var(--primary);color:#fff}
+#cpPanel .yb-cl h5{margin:12px 0 2px;font-size:14px;color:var(--primary-dark)}
+#cpPanel .yb-cnt{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));border:1.5px solid #111;text-align:center;font-size:13px}
+#cpPanel .yb-cnt div{border:.5px solid #111;padding:6px 4px}
+#cpPanel .yb-cnt b{display:block;font-size:17px;margin-top:2px}
+#cpPanel .yb-cnt .hit b{color:#b45309}
+@media(max-width:720px){#cpPanel .yb-goal{grid-template-columns:1fr}#cpPanel .yb-cnt{grid-template-columns:repeat(3,minmax(0,1fr))}#cpPanel .yb-cl .q{grid-template-columns:28px 1fr}#cpPanel .yb-cl .yn{grid-column:2}}
+</style>
+<script id="yobo-addon">
+(function(){
+const L=window.cpLib;if(!L||!L.cp)return;
+const {E,str,half,iso,wa,age,todayIso,cp,commit,toast,copyText,cpAsk,cpMsg,parseAnswer,asText,OUTRULE,ENDRULE,AIS,MK,CB,printHtml,download,fname,docWrap,br}=L;
+const AREAS=[['move','運動・移動について'],['life','日常生活（家庭生活）について'],['social','社会参加、対人関係・コミュニケーションについて'],['health','健康管理について']];
+/* 基本チェックリスト（25項目）。y＝「はい」で該当、n＝「いいえ」で該当 */
+const CL=[['バスや電車で1人で外出していますか','n'],['日用品の買物をしていますか','n'],['預貯金の出し入れをしていますか','n'],['友人の家を訪ねていますか','n'],['家族や友人の相談にのっていますか','n'],
+  ['階段を手すりや壁をつたわらずに昇っていますか','n'],['椅子に座った状態から何もつかまらずに立ち上がっていますか','n'],['15分位続けて歩いていますか','n'],['この1年間に転んだことがありますか','y'],['転倒に対する不安は大きいですか','y'],
+  ['6ヵ月間で2〜3kg以上の体重減少がありましたか','y'],['BMI（体重kg÷身長m÷身長m）が18.5未満ですか','y'],
+  ['半年前に比べて固いものが食べにくくなりましたか','y'],['お茶や汁物等でむせることがありますか','y'],['口の渇きが気になりますか','y'],
+  ['週に1回以上は外出していますか','n'],['昨年と比べて外出の回数が減っていますか','y'],
+  ['周りの人から「いつも同じ事を聞く」などの物忘れがあると言われますか','y'],['自分で電話番号を調べて、電話をかけることをしていますか','n'],['今日が何月何日かわからない時がありますか','y'],
+  ['（ここ2週間）毎日の生活に充実感がない','y'],['（ここ2週間）これまで楽しんでやれていたことが楽しめなくなった','y'],['（ここ2週間）以前は楽にできていたことが今ではおっくうに感じられる','y'],['（ここ2週間）自分が役に立つ人間だと思えない','y'],['（ここ2週間）わけもなく疲れたような感じがする','y']];
+const GRP=[['暮らしぶり',0,5],['運動器の機能',5,10],['栄養状態',10,12],['口腔機能',12,15],['閉じこもり',15,17],['認知機能',17,20],['こころ',20,25]];
+/* 計画書に載せる6つ（運動不足〜うつ予防） */
+const CNT=[['運動不足',5,10],['栄養改善',10,12],['口腔内ケア',12,15],['閉じこもり予防',15,17],['物忘れ予防',17,20],['うつ予防',20,25]];
+const hit=(y,i)=>{const v=y.cl[i];return v&&(v==='はい')===(CL[i][1]==='y')};
+const count=(y,[,a,b])=>{let h=0,n=0;for(let i=a;i<b;i++){if(y.cl[i]){n++;if(hit(y,i))h++}}return [h,n]};
+const blankSvc=()=>({self:'',svc:'',type:'',prov:'',period:''});
+const blankIssue=()=>({issue:'',proposal:'',intent:'',goal:'',point:'',svcs:[blankSvc()]});
+const YT=['介護予防通所リハビリテーション','介護予防訪問看護','介護予防訪問リハビリテーション','介護予防福祉用具貸与','特定介護予防福祉用具販売','介護予防住宅改修','介護予防短期入所生活介護','介護予防居宅療養管理指導','訪問型サービス（介護予防訪問介護相当）','通所型サービス（介護予防通所介護相当）','訪問型サービスA','通所型サービスA','通所型サービスC（短期集中予防）','一般介護予防事業','配食サービス','家族','本人','地域・ボランティア'];
+
+/* ---- アセスメントから「現在の状況」を作る ---- */
+const SRC={move:[['health',['walking','歩行'],['standUp','立ち上がり'],['indoorMove','屋内移動'],['outdoorMove','屋外移動'],['stairs','階段移動'],['outdoorTool','屋外器具'],['adlNotes','']]],
+  life:[['health',['bathing','入浴'],['dressing','更衣']],['life',['cooking','調理'],['cleaning','掃除'],['laundry','洗濯'],['shopping','買物'],['moneyManagement','金銭管理'],['transportation','交通機関の利用'],['iadlNotes','']]],
+  social:[['life',['homeRole','家庭内での役割'],['familyInvolvement','家族等との関わり'],['communityInvolvement','地域との関わり'],['communication','意思伝達'],['hearing','聴力'],['socialNotes','']]],
+  health:[['health',['pain','痛み'],['bloodPressure','血圧'],['nutrition','栄養状態'],['oralHygiene','口腔衛生'],['healthNotes','']],['life',['medicationManagement','服薬管理'],['sleepStatus','睡眠'],['memoryImpairment','記憶障害'],['cognitionNotes','']]]};
+const val=v=>Array.isArray(v)?v.filter(Boolean).join('・'):str(v).trim();
+function fromAs(k){const a=L.cp()&&selectedAssessment();if(!a)return '';const parts=[],notes=[];
+  for(const [g,...fs] of SRC[k])for(const [f,l] of fs){const v=val((a[g]||{})[f]);if(!v)continue;if(l)parts.push(l+'：'+v);else notes.push(v)}
+  return [parts.join('／'),...notes].filter(Boolean).join('\n')}
+function bmiQ(){const h=parseFloat(half(selectedAssessment()?.health?.height)),w=parseFloat(half(selectedAssessment()?.health?.weight));if(!(h>0&&w>0))return '';return w/((h/100)**2)<18.5?'はい':'いいえ'}
+
+/* ---- データ（アセスメントの carePlan.yobo に入る） ---- */
+function Y(c){let y=c.yobo;const fresh=!y;y=c.yobo=y||{};
+  y.plan=y.plan||{};for(const k of ['goalDay','goalYear','cannot','policy'])y[k]=str(y[k]);
+  y.areas=y.areas||{};for(const [k] of AREAS){const r=y.areas[k]=y.areas[k]||{};for(const f of ['now','will','has','bg'])r[f]=str(r[f])}
+  y.issues=(Array.isArray(y.issues)?y.issues:[]).map(n=>{const o={...blankIssue()};for(const f of ['issue','proposal','intent','goal','point'])o[f]=str(n&&n[f]);const sv=(Array.isArray(n&&n.svcs)?n.svcs:[]).map(v=>({self:str(v&&v.self),svc:str(v&&v.svc),type:str(v&&v.type),prov:str(v&&v.prov),period:str(v&&v.period)}));o.svcs=sv.length?sv:[blankSvc()];return o});
+  y.cl=Array.from({length:25},(_,i)=>['はい','いいえ'].includes(str((y.cl||[])[i]))?str(y.cl[i]):'');
+  if(fresh){for(const [k] of AREAS)y.areas[k].now=fromAs(k);y.cl[11]=bmiQ()}
+  return y}
+function info(y){const a=selectedAssessment(),b=a.basic||{},o=state.officeSettings||{},p=y.plan;
+  return {createDate:p.createDate||iso(b.assessmentDate)||todayIso(),firstDate:p.firstDate||(b.planStatus==='初回'?(iso(b.assessmentDate)||todayIso()):''),status:p.status||(b.planStatus==='初回'?'初回':b.planStatus==='初回以外'?'継続':''),
+    certState:p.certState||(/申請中/.test(b.careLevel||'')?'申請中':b.careLevel?'認定済':''),planner:p.planner??o.careManager??'',consign:p.consign??[o.officeName,o.address].filter(Boolean).join('　'),center:p.center??''}}
+const lvKey=lv=>{lv=half(lv||'');return /要支援\s*1/.test(lv)?'要支援1':/要支援\s*2/.test(lv)?'要支援2':/事業対象者/.test(lv)?'事業対象者':''};
+const G=(o,p)=>p.split('.').reduce((x,k)=>x==null?x:x[k],o);
+const P=(o,p,v)=>{const ks=p.split('.');let x=o;for(const k of ks.slice(0,-1)){if(x[k]==null)x[k]={};x=x[k]}x[ks[ks.length-1]]=v};
+
+/* ---- 画面 ---- */
+let ystep='plan';
+const ta=(p,v,ph)=>`<textarea data-ybk="${p}" rows="3"${ph?` placeholder="${E(ph)}"`:''}>${E(v)}</textarea>`;
+const inp=(p,v,t,o)=>t==='sel'?`<select data-ybk="${p}"><option value="">‐</option>${o.map(x=>`<option${x===v?' selected':''}>${E(x)}</option>`).join('')}</select>`:`<input type="${t||'text'}" data-ybk="${p}" value="${E(v)}">`;
+const cpy=(p,l)=>CB(`data-cp-cpy="yobo.${p}"`,l);
+const ce=(y,p,ui,copy)=>{const v=G(y,p)??'';return ui?`<div class="ce" contenteditable="plaintext-only" data-ybp="${p}">${E(v)}</div>${copy?cpy(p):''}`:br(v)};
+function hdr(y,ui){const b=selectedAssessment().basic||{},p=info(y),ag=age(b.birthDate,p.createDate);
+  const items=[['利用者名',E(b.name||'')+'　様'+(ag!==''?`（${ag}歳）`:'')],['認定年月日',E(wa(b.certDate))],['認定の有効期間',(b.certStart||b.certEnd)?E(wa(b.certStart))+'〜'+E(wa(b.certEnd)):''],
+    ['区分',MK(['要支援1','要支援2','事業対象者'],lvKey(b.careLevel))],['計画作成者氏名',E(p.planner)],['担当地域包括支援センター',E(p.center)],['委託の場合：計画作成事業者・事業所名及び所在地',E(p.consign),1],
+    ['計画作成（変更）日',E(wa(p.createDate))+(p.firstDate?`（初回作成日　${E(wa(p.firstDate))}）`:'')]];
+  return `<div class="cp-hdr" id="ybHdr">${items.map(([l,h,full])=>`<div${full?' style="grid-column:1/-1"':''}><span>${l}</span>${h}</div>`).join('')}</div>`}
+const sub=y=>{const p=info(y);return `${MK(['初回','紹介','継続'],p.status)}　　${MK(['認定済','申請中'],p.certState)}`};
+function areaRows(y,ui){return AREAS.map(([k,l])=>{const r=y.areas[k];
+  return `<tr><th>${l}</th><td>${ui?ta(`areas.${k}.now`,r.now)+cpy(`areas.${k}.now`):br(r.now)}</td><td>${ui?ta(`areas.${k}.will`,r.will,'本人：\n家族：')+cpy(`areas.${k}.will`):br(r.will)}</td><td>${ui?`<div class="yb-has" role="group" aria-label="課題の有無">${['有','無'].map(x=>`<button type="button" data-yb-has="${k}" data-v="${x}" aria-pressed="${r.has===x}">${x}</button>`).join('')}</div>${ta(`areas.${k}.bg`,r.bg,'背景・原因')}${cpy(`areas.${k}.bg`)}`:`${MK(['有','無'],r.has)}<br>${br(r.bg)}`}</td></tr>`}).join('')}
+const AH=`<colgroup><col style="width:16%"><col style="width:34%"><col style="width:25%"><col style="width:25%"></colgroup><thead><tr><th>アセスメント領域</th><th>現在の状況</th><th>本人・家族の意欲・意向</th><th>領域における課題（背景・原因）</th></tr></thead>`;
+const PH=`<colgroup>${[10,11,9,10,10,11,11,8,7,7,6].map(w=>`<col style="width:${w}%">`).join('')}</colgroup><thead><tr><th rowspan="2">総合的課題</th><th rowspan="2">課題に対する目標と<br>具体策の提案</th><th rowspan="2">具体策についての意向<br>本人・家族</th><th rowspan="2">目標</th><th colspan="6">支援計画</th></tr><tr><th>目標についての<br>支援のポイント</th><th>本人等のセルフケアや<br>家族の支援、<br>インフォーマルサービス</th><th>介護保険サービス<br>又は地域支援事業</th><th>サービス種別</th><th>事業所</th><th>期間</th></tr></thead>`;
+function planRows(y,ui){let h='';
+  y.issues.forEach((n,i)=>{const N=n.svcs.length;n.svcs.forEach((v,j)=>{const b=`issues.${i}.svcs.${j}.`;h+='<tr>';
+    if(j===0)h+=`<td rowspan="${N}">${ui?'':`${i+1}. `}${ce(y,`issues.${i}.issue`,ui,1)}${ui?`<div><button type="button" class="secondary mini" data-yb-act="addSvc" data-i="${i}">＋支援</button><button type="button" class="secondary mini" data-yb-act="delIssue" data-i="${i}">課題削除</button></div>`:''}</td><td rowspan="${N}">${ce(y,`issues.${i}.proposal`,ui,1)}</td><td rowspan="${N}">${ce(y,`issues.${i}.intent`,ui,1)}</td><td rowspan="${N}">${ce(y,`issues.${i}.goal`,ui,1)}</td><td rowspan="${N}">${ce(y,`issues.${i}.point`,ui,1)}</td>`;
+    h+=`<td>${ce(y,b+'self',ui,1)}</td><td>${ce(y,b+'svc',ui,1)}</td><td>${ce(y,b+'type',ui,1)}</td><td>${ce(y,b+'prov',ui)}</td><td>${ce(y,b+'period',ui)}${ui?`<div><button type="button" class="secondary mini" data-yb-act="delSvc" data-i="${i}" data-j="${j}" title="この支援を削除">×</button></div>`:''}</td></tr>`})});
+  return h}
+function cntBox(y){return `<div class="yb-cnt">${CNT.map(g=>{const [h,n]=count(y,g);return `<div class="${h?'hit':''}">${g[0]}<b>${h}／${n}</b></div>`}).join('')}</div>`}
+
+function aiBox(){return `<div class="cp-ai"><h4>🤖 AIで介護予防サービス・支援計画書の下書きを作る（どのAIでも使えます）</h4><ol>
+  <li>使うAIのボタンを押すと、依頼文がコピーされます（サイトは開きません）。<div class="cp-aibtns">${AIS.map((n,i)=>`<button type="button" class="${i?'secondary':'primary'}" data-yb-ai>${n}</button>`).join('')}<button type="button" class="secondary" data-yb-ai>その他のAI</button></div><small>依頼文には匿名化したアセスメント内容・基本チェックリストの結果・画面に入力済みの内容と作成ルールが入ります（氏名・住所などは入りません）。</small></li>
+  <li>ご自身で使うAIを開き、入力欄に貼り付けて（Ctrl+V／⌘+V）送信します。</li>
+  <li>返ってきた回答をすべてコピーして、下の欄に貼り付け、<button type="button" class="secondary" data-yb-apply>反映する</button><textarea id="ybPaste" placeholder="AIの回答をここに貼り付け"></textarea><small>説明文が混ざっていても読み取ります。読み取れないときは、AIに「JSONだけで出力し直して」と頼んでください。</small></li></ol></div>`}
+
+function rCL(y){let h='';for(const [g,a,b] of GRP){h+=`<h5>${g}</h5>`;for(let i=a;i<b;i++){const v=y.cl[i];
+    h+=`<div class="q${hit(y,i)?' hit':''}"><i>${i+1}</i><div>${E(CL[i][0])}${i===11?'<small>アセスメントの身長・体重から自動で選びます（変更できます）</small>':''}</div><div class="yn">${['はい','いいえ'].map(x=>`<button type="button" data-yb-cl="${i}" data-v="${x}" aria-pressed="${v===x}">${x}</button>`).join('')}</div></div>`}}
+  return `<p class="cp-note">回答を選ぶと、計画書の「基本チェックリストの（該当した質問項目数）／（選択した質問項目数）」に自動で入ります。該当した回答はオレンジ色になります。</p>
+  <div class="cp-paper"><h4>基本チェックリスト<small>もう一度押すと選択を外せます</small></h4><div class="yb-cl">${h}</div></div>
+  <div class="cp-paper"><h4>集計<small>（該当した質問項目数）／（選択した質問項目数）</small></h4><div id="ybCnt">${cntBox(y)}</div></div>
+  <div class="cp-bar"><button type="button" class="primary" data-yb-step="plan">介護予防サービス・支援計画書へ →</button></div>`}
+
+function rPlan(y){const p=info(y),f=(k,l,t,o)=>`<label>${l}${inp('plan.'+k,p[k],t,o)}</label>`;
+  return `<div class="cp-info">${f('createDate','計画作成（変更）日','date')}${f('firstDate','初回作成日','date')}${f('status','計画の区分','sel',['初回','紹介','継続'])}${f('certState','認定状況','sel',['認定済','申請中'])}${f('planner','計画作成者氏名')}${f('center','担当地域包括支援センター')}${f('consign','委託の場合：計画作成事業者・事業所名及び所在地')}</div>
+  ${aiBox()}
+  <div class="cp-paper"><h4>介護予防サービス・支援計画書<small id="ybSub">${sub(y)}</small></h4>${hdr(y,true)}
+  <div class="yb-goal"><div><b>目標とする生活　1日</b>${ta('goalDay',y.goalDay)}${cpy('goalDay','1日')}</div><div><b>目標とする生活　1年</b>${ta('goalYear',y.goalYear)}${cpy('goalYear','1年')}</div></div>
+  <div class="cp-scroll" style="margin-top:10px"><table class="yb-areas">${AH}<tbody>${areaRows(y,true)}</tbody></table></div>
+  <div class="cp-bar"><button type="button" class="secondary mini" data-yb-act="fromAs" style="min-height:36px;font-size:14px">アセスメントの内容を「現在の状況」に入れ直す</button></div>
+  <div class="cp-scroll"><table class="cp-t2 yb-plan">${PH}<tbody id="ybPlanBody">${planRows(y,true)||'<tr><td colspan="11">まだ作成されていません。AIの回答を反映するか、下のボタンで総合的課題を追加してください。</td></tr>'}</tbody></table></div>
+  <button type="button" class="secondary mini" data-yb-act="addIssue" style="min-height:36px;font-size:14px;margin-top:10px">＋ 総合的課題を追加</button>
+  <table style="margin-top:12px"><tr><th style="width:30%">【本来行うべき支援ができない場合】<br>妥当な支援の実施に向けた方針${cpy('cannot','妥当な支援の実施に向けた方針')}</th><td>${ta('cannot',y.cannot)}</td></tr>
+  <tr><th>総合的な方針：生活不活発病の改善・予防のポイント${cpy('policy','総合的な方針')}</th><td>${ta('policy',y.policy)}</td></tr></table>
+  <div style="margin-top:12px"><b style="font-size:13px">基本チェックリストの（該当した質問項目数）／（選択した質問項目数）</b> <button type="button" class="secondary mini" data-yb-step="cl">チェックリストを入力・確認</button><div id="ybCnt2" style="margin-top:6px">${cntBox(y)}</div></div></div>
+  <div class="cp-bar"><button type="button" class="primary" data-yb-act="print">🖨️ 計画書を印刷</button><button type="button" class="secondary" data-yb-act="dl">Word用に保存（HTML）</button><button type="button" class="secondary" data-yb-act="copy">テキストをコピー</button></div>`}
+
+function html(c){const y=Y(c),[h,n]=CNT.reduce((s,g)=>{const [a,b]=count(y,g);return [s[0]+a,s[1]+b]},[0,0]);
+  return `<div class="cp-steps"><button type="button" data-yb-step="cl" aria-pressed="${ystep==='cl'}"><i>1</i>基本チェックリスト<small style="font-weight:400">（${y.cl.filter(Boolean).length}／25 回答済み）</small></button><button type="button" data-yb-step="plan" aria-pressed="${ystep==='plan'}"><i>2</i>介護予防サービス・支援計画書</button></div>
+  ${ystep==='cl'?rCL(y):rPlan(y)}`}
+
+/* ---- AI依頼文 ---- */
+function clTxt(y){const done=y.cl.some(Boolean);if(!done)return '（未実施）';
+  return CL.map(([q],i)=>`${i+1}. ${q}：${y.cl[i]||'未回答'}${hit(y,i)?'（該当）':''}`).join('\n')+'\n集計：'+CNT.map(g=>{const [h,n]=count(y,g);return `${g[0]} ${h}/${n}`}).join('、')}
+const curTxt=y=>JSON.stringify({目標とする生活:{一日:y.goalDay,一年:y.goalYear},領域:Object.fromEntries(AREAS.map(([k,l])=>[l,y.areas[k]])),総合的課題:y.issues,方針:y.policy},null,1);
+function prompt(c){const y=Y(c),b=selectedAssessment().basic||{},p=info(y);return `【あなたの役割】
+あなたは日本の介護保険制度と介護予防ケアマネジメントに精通した、経験豊富な地域包括支援センターの職員（主任介護支援専門員）です。
+
+【作業】
+下の【アセスメント情報】（個人を特定する情報は削除済み）と【基本チェックリスト】をもとに、厚生労働省様式「介護予防サービス・支援計画書」の内容を、記載要領に沿って作成してください。
+
+【前提】
+- 計画作成日：${wa(p.createDate)}
+- 認定の有効期間：${b.certStart?wa(b.certStart):'不明'}〜${b.certEnd?wa(b.certEnd):'不明'}
+- 区分：${b.careLevel||'不明'}
+
+【作成ルール】
+1. goalDay（目標とする生活：1日）: 大きな目標ではなく、本人が日々の中で達成感を得られる具体的な日課や行動（例：「毎朝、近所を15分散歩する」）。
+2. goalYear（目標とする生活：1年）: 1年後に本人が目指す、意欲を高める具体的な生活の姿。
+3. areas（アセスメント領域）: move＝運動・移動、life＝日常生活（家庭生活）、social＝社会参加・対人関係・コミュニケーション、health＝健康管理 の4つすべて。
+   - now: 現在の状況（できること・できないこと・している工夫を事実で）
+   - will: 本人・家族の意欲・意向（「本人：…」「家族：…」）
+   - has: 領域における課題が "有" か "無"
+   - bg: 課題の背景・原因（has が "無" なら ""）
+4. issues（総合的課題と支援計画）: 各領域の課題を領域をまたいでまとめた総合的課題を、優先度の高い順に2〜4件。
+   - issue: 総合的課題
+   - proposal: 課題に対する目標と具体策の提案（専門職としての提案）
+   - intent: 具体策についての意向（「本人：…」「家族：…」の形で、提案に対する本人・家族の受け止め）
+   - goal: 目標（本人と合意できる、具体的で評価できる目標）
+   - point: 目標についての支援のポイント（支援する上での留意点）
+   - svcs: 支援計画。1つの課題に必要な支援をすべて入れる。1件ごとに次を書く。
+     self：本人等のセルフケアや家族の支援、インフォーマルサービス（本人が自分で取り組むこと、家族・地域の支援）
+     svc：介護保険サービス又は地域支援事業の内容（なければ ""）
+     type：サービス種別（例：介護予防通所リハビリテーション、通所型サービス（介護予防通所介護相当）、介護予防福祉用具貸与、一般介護予防事業、本人、家族）
+     prov：事業所名。不明なら ""
+     period：期間（「令和8年12月15日〜令和9年5月31日」のような和暦。原則として認定の有効期間内）
+5. cannot（【本来行うべき支援ができない場合】妥当な支援の実施に向けた方針）: 本人の同意が得られない等で本来の支援ができない場合だけ書く。なければ ""。
+6. policy（総合的な方針：生活不活発病の改善・予防のポイント）: 本人・家族と共有できる平易な言葉で、生活機能の維持・向上と生活不活発病の予防のポイントを書く。本人は「ご本人」と書く。
+7. 本人の「できること」「したいこと」を生かし、セルフケアと地域の資源を重視する。アセスメントに書かれていない事実は作らない。文体は簡潔な常体。
+8. 【画面に入力済みの内容】に書かれていることは、ケアマネジャーが確認した事実として尊重し、反映する。
+
+${OUTRULE}
+
+【出力の形】
+{"goalDay":"","goalYear":"","areas":{"move":{"now":"","will":"","has":"","bg":""},"life":{"now":"","will":"","has":"","bg":""},"social":{"now":"","will":"","has":"","bg":""},"health":{"now":"","will":"","has":"","bg":""}},"issues":[{"issue":"","proposal":"","intent":"","goal":"","point":"","svcs":[{"self":"","svc":"","type":"","prov":"","period":""}]}],"cannot":"","policy":""}
+
+【基本チェックリスト】
+${clTxt(y)}
+
+【画面に入力済みの内容】
+${curTxt(y)}
+
+【アセスメント情報】
+${asText()}${ENDRULE}`}
+function apply(y,v){if(v.goalDay!=null)y.goalDay=str(v.goalDay);if(v.goalYear!=null)y.goalYear=str(v.goalYear);
+  const ar=v.areas||{};for(const [k,l] of AREAS){const r=ar[k]||ar[l]||{};const o=y.areas[k];for(const f of ['now','will','bg'])if(r[f]!=null&&str(r[f]).trim())o[f]=str(r[f]);const h=str(r.has).trim();if(/^(有|あり)/.test(h))o.has='有';else if(/^(無|なし)/.test(h))o.has='無'}
+  if(Array.isArray(v.issues)&&v.issues.length)y.issues=v.issues;y.cannot=str(v.cannot??y.cannot);y.policy=str(v.policy??y.policy)}
+
+/* ---- 印刷・テキスト ---- */
+function doc(c){const y=Y(c);return docWrap('介護予防サービス・支援計画書',`<style>.yb-goal{display:flex;border:1px solid #000;margin-bottom:6px}.yb-goal>div{flex:1;border-right:1px solid #000;padding:3px 6px}.yb-goal>div:last-child{border:0}.yb-goal b{display:block;font-size:9pt}.yb-cnt{display:flex;border:1px solid #000;text-align:center;font-size:9pt}.yb-cnt div{flex:1;border-right:1px solid #000;padding:2px}.yb-cnt b{display:block;font-size:11pt}.sig td{height:42px}</style>
+  <h1>介護予防サービス・支援計画書</h1><p>${sub(y)}</p>${hdr(y)}
+  <div class="yb-goal"><div><b>目標とする生活　1日</b>${br(y.goalDay)}</div><div><b>目標とする生活　1年</b>${br(y.goalYear)}</div></div>
+  <table>${AH}<tbody>${areaRows(y,false)}</tbody></table>
+  <table>${PH}<tbody>${planRows(y,false)}</tbody></table>
+  <table><tr><th style="width:30%">【本来行うべき支援ができない場合】妥当な支援の実施に向けた方針</th><td>${br(y.cannot)}</td></tr><tr><th>総合的な方針：生活不活発病の改善・予防のポイント</th><td>${br(y.policy)}</td></tr></table>
+  <p style="margin:4px 0 2px;font-size:9pt">基本チェックリストの（該当した質問項目数）／（選択した質問項目数）</p>${cntBox(y)}
+  <table class="sig" style="margin-top:8px"><tr><th style="width:50%">地域包括支援センター</th><th>計画に関する同意</th></tr><tr><td>【意見】<br><br>【確認印】</td><td>上記計画について、同意いたします。<br>令和　　年　　月　　日　　氏名　　　　　　　　　　　　印</td></tr></table>`)}
+function text(c){const y=Y(c);let s=`【介護予防サービス・支援計画書】\n■目標とする生活\n1日：${y.goalDay}\n1年：${y.goalYear}\n`;
+  for(const [k,l] of AREAS){const r=y.areas[k];s+=`\n■${l}\n現在の状況：${r.now}\n本人・家族の意欲・意向：${r.will}\n領域における課題：${r.has}${r.bg?'（'+r.bg+'）':''}\n`}
+  y.issues.forEach((n,i)=>{s+=`\n◆総合的課題${i+1}：${n.issue}\n　目標と具体策の提案：${n.proposal}\n　具体策についての意向：${n.intent}\n　目標：${n.goal}\n　支援のポイント：${n.point}\n`;n.svcs.forEach(v=>{s+=`　　・${[v.self,v.svc,v.type,v.prov,v.period].map(x=>x||'－').join('／')}\n`})});
+  return s+`\n■妥当な支援の実施に向けた方針\n${y.cannot}\n\n■総合的な方針：生活不活発病の改善・予防のポイント\n${y.policy}\n\n■基本チェックリスト\n${CNT.map(g=>{const [h,n]=count(y,g);return `${g[0]} ${h}/${n}`}).join('、')}\n`}
+
+/* ---- 操作 ---- */
+const inYb=e=>L.isOpen()&&e.target.closest('#cpPanel');
+document.addEventListener('click',async e=>{if(!inYb(e))return;const c=cp();if(!c)return;const y=Y(c);
+  const st=e.target.closest('[data-yb-step]');if(st){ystep=st.dataset.ybStep;L.rerender();window.scrollTo(0,0);return}
+  const q=e.target.closest('[data-yb-cl]');if(q){const i=+q.dataset.ybCl;y.cl[i]=y.cl[i]===q.dataset.v?'':q.dataset.v;commit();
+    q.parentNode.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',y.cl[i]===x.dataset.v));q.closest('.q').classList.toggle('hit',!!hit(y,i));
+    const box=document.getElementById('ybCnt');if(box)box.innerHTML=cntBox(y);const s1=document.querySelector('#cpPanel [data-yb-step="cl"] small');if(s1)s1.textContent=`（${y.cl.filter(Boolean).length}／25 回答済み）`;return}
+  const hs=e.target.closest('[data-yb-has]');if(hs){const r=y.areas[hs.dataset.ybHas];r.has=r.has===hs.dataset.v?'':hs.dataset.v;commit();hs.parentNode.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',r.has===x.dataset.v));return}
+  if(e.target.closest('[data-yb-ai]')){const n=e.target.closest('[data-yb-ai]').textContent.trim();copyText(prompt(c),`依頼文をコピーしました。${n==='その他のAI'?'使うAI':n}の入力欄に貼り付けて送信してください。`);return}
+  if(e.target.closest('[data-yb-apply]')){let v;try{v=parseAnswer(document.getElementById('ybPaste').value)}catch(err){cpMsg('AIの回答を読み取れませんでした。回答全体をコピーして貼り付けてください。\n（'+err.message+'）');return}
+    if((y.issues.length||y.goalDay||y.policy)&&!(await cpAsk('現在の内容をAIの回答で置き換えます。よろしいですか？')))return;
+    apply(y,v);Y(c);commit();L.rerender();toast('計画書に反映しました。内容を確認してください。');return}
+  const b=e.target.closest('[data-yb-act]');if(!b)return;const i=+b.dataset.i,j=+b.dataset.j;const edit=fn=>{fn();commit();L.rerender()};
+  switch(b.dataset.ybAct){
+    case 'addIssue':return edit(()=>y.issues.push(blankIssue()));
+    case 'delIssue':if(!(await cpAsk('この総合的課題と、その支援計画を削除しますか？')))return;return edit(()=>y.issues.splice(i,1));
+    case 'addSvc':return edit(()=>y.issues[i].svcs.push(blankSvc()));
+    case 'delSvc':return edit(()=>{y.issues[i].svcs.splice(j,1);if(!y.issues[i].svcs.length)y.issues[i].svcs.push(blankSvc())});
+    case 'fromAs':{if(AREAS.some(([k])=>y.areas[k].now.trim())&&!(await cpAsk('4つの領域の「現在の状況」を、アセスメントの内容で置き換えます。よろしいですか？')))return;
+      return edit(()=>{for(const [k] of AREAS)y.areas[k].now=fromAs(k)})}
+    case 'print':return printHtml(doc(c));
+    case 'dl':return download(fname('介護予防サービス・支援計画書'),doc(c));
+    case 'copy':return copyText(text(c),'計画書をテキストでコピーしました。');
+  }});
+document.addEventListener('input',e=>{if(!inYb(e))return;const t=e.target;if(!t.dataset.ybk&&!t.dataset.ybp)return;const c=cp();if(!c)return;const y=Y(c);
+  if(t.dataset.ybk){const k=t.dataset.ybk;P(y,k,t.value);if(k.startsWith('plan.')){const h=document.getElementById('ybHdr');if(h)h.outerHTML=hdr(y,true);const s=document.getElementById('ybSub');if(s)s.innerHTML=sub(y)}}
+  else P(y,t.dataset.ybp,t.innerText.replace(/\n$/,''));
+  commit()},true);
+window.cpYobo={html};
+try{if(L.isOpen())L.rerender()}catch(e){}
+})();
+</script>
+<!-- ===== 追加ここまで ===== -->
 
 <style id="interview-addon-style">
 /* 聞き取り（録音しながら文字にする → AIで各項目へ反映 → 聞き漏れ確認） */
