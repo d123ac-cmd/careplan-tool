@@ -12504,11 +12504,18 @@ async function readPage(page,no,n,step){const b=page.getViewport({scale:1});
   }
   cv.width=cv.height=1;
   return {scan,txt:layout(cells,outLines,S)}}
-async function readPdf(file,step,job=busy,max=MAXPAGE){step('PDFを開いています…',0);const lib=await getPdf(),task=lib.getDocument({data:new Uint8Array(await file.arrayBuffer()),cMapUrl:PDFJS+'cmaps/',cMapPacked:true,standardFontDataUrl:PDFJS+'standard_fonts/',isEvalSupported:false});
-  try{const doc=await task.promise,n=Math.min(doc.numPages,max);let out=[],scan=false;
-    for(let i=1;i<=n;i++){if(job.cancel)throw new Error('cancel');step(`${i}／${n}ページ目を読み取っています…`,(i-1)/n);const r=await readPage(await doc.getPage(i),i,n,step);scan=scan||r.scan;if(r.txt.trim())out.push(`《${i}ページ目》\n${r.txt}`)}
-    return {txt:out.join('\n\n'),scan,pages:n,total:doc.numPages}}
-  finally{try{await task.destroy()}catch(e){}if(ocr){const w=ocr;ocr=null;try{await w.terminate()}catch(e){}}}}
+async function readPdf(file,step,job=busy,max=MAXPAGE,form=null){const extra=[];step('PDFを開いています…',0);const lib=await getPdf(),task=lib.getDocument({data:new Uint8Array(await file.arrayBuffer()),cMapUrl:PDFJS+'cmaps/',cMapPacked:true,standardFontDataUrl:PDFJS+'standard_fonts/',isEvalSupported:false});
+  try{const doc=await task.promise,n=Math.min(doc.numPages,max);let out=[],scan=false;const got={},info=[];
+    /* 決まった様式のページは、様式に合わせた読み方をする（数ページずつ同時に） */
+    if(form){let next=1,done=0;const go=async k=>{while(next<=n){const i=next++;if(job.cancel)throw new Error('cancel');const pg=await doc.getPage(i);
+          if(await form.want(pg)){if(!extra[k]){const m=await import(TESS);extra[k]=await (m.default||m).createWorker('jpn',1)}
+            const f=await form.read(pg,extra[k],m=>{if(job.cancel)throw new Error('cancel');step(`${n}ページ中 ${done}ページ完了：${m||'読み取っています'}`,done/n)});if(f){got[i]=f.t;info.push(f.m||{})}}
+          done++;step(`${n}ページ中 ${done}ページ完了`,done/n)}};
+      await Promise.all(Array.from({length:window.cpIsIOS?1:Math.max(1,Math.min(3,n,(navigator.hardwareConcurrency||2)>>1))},(_,k)=>go(k)));
+      while(extra.length){const w=extra.pop();if(w)try{await w.terminate()}catch(e){}}}
+    for(let i=1;i<=n;i++){if(job.cancel)throw new Error('cancel');if(got[i]){scan=true;out.push(`《${i}ページ目》\n${got[i]}`);continue}step(`${i}／${n}ページ目を読み取っています…`,(i-1)/n);const r=await readPage(await doc.getPage(i),i,n,step);scan=scan||r.scan;if(r.txt.trim())out.push(`《${i}ページ目》\n${r.txt}`)}
+    return {txt:out.join('\n\n'),scan,pages:n,total:doc.numPages,info}}
+  finally{try{await task.destroy()}catch(e){}for(const w of extra)if(w)try{await w.terminate()}catch(e){}if(ocr){const w=ocr;ocr=null;try{await w.terminate()}catch(e){}}}}
 
 /* ---- 画面 ---- */
 const fileBtn=(l,sub)=>`<label class="pv-file${sub?' sub':''}">${l}<input type="file" accept=".pdf,application/pdf" data-pv-file aria-label="${l}"></label>`;
@@ -12656,6 +12663,7 @@ window.cpPdf={read:readPdf,mask,isBusy:()=>!!busy};  /* 認定情報の取り込
 #ivDock .iv-prog i{display:block;height:100%;background:var(--primary,#2f7a6b);width:0;transition:width .4s}
 #ivDock .iv-ptext{font-size:13px;color:#33413e}
 @media print{#ivDock,#ivMini,.iv-open-btn{display:none!important}}
+.iv-modal .iv-edit{width:100%;min-width:220px;box-sizing:border-box;font-size:14px;line-height:1.6;border:1px solid #cfd8d4;border-radius:8px;padding:6px 8px;background:#fff;color:#1f2a28;resize:vertical}
 </style>
 <script id="interview-addon">
 (function(){
@@ -12864,9 +12872,9 @@ function buildRows(a,ans){const fs=Object.fromEntries(targetFields().map(f=>[f.i
   const order=targetFields().map(f=>f.id);rows.sort((x,y)=>order.indexOf(x.f.id)-order.indexOf(y.f.id));return rows}
 function reviewDialog(a,rows,questions,head='AIの記入案'){return new Promise(res=>{const d=document.createElement('div');d.className='iv-modal';
   const tr=(r,i)=>`<tr class="${r.err?'ng':''}"><td class="c"><input type="checkbox" data-i="${i}" ${r.on?'checked':''} ${r.err?'disabled':''} aria-label="${E(labelOf(r.f))}を反映"></td>
-    <td><span class="g">${E(r.f.group)}</span>${E(labelOf(r.f))}${r.cur&&!r.err?'<span class="tag">上書き</span>':''}</td>
+    <td><span class="g">${E(r.f.group)}</span>${E(labelOf(r.f))}${r.cur&&!r.err?`<span class="tag">${r.add?'追加':'上書き'}</span>`:''}</td>
     <td class="cur">${r.cur?E(r.cur):'<span style="color:#b0b8b5">（未入力）</span>'}</td>
-    <td><div class="new">${r.err?E(r.err):E(r.v)}</div>${r.note?`<div class="ev">※${E(r.note)}</div>`:''}${r.ev?`<div class="ev">根拠：「${E(r.ev)}」</div>`:''}</td></tr>`;
+    <td>${r.edit&&!r.err?`<textarea class="iv-edit" data-e="${i}" rows="${Math.min(12,Math.max(2,Math.ceil(r.v.length/24)+r.v.split('\n').length-1))}" ${r.max?`maxlength="${r.max}"`:''} aria-label="${E(labelOf(r.f))}の内容">${E(r.v)}</textarea>`:`<div class="new">${r.err?E(r.err):E(r.v)}</div>`}${r.note?`<div class="ev">※${E(r.note)}</div>`:''}${r.ev?`<div class="ev">根拠：「${E(r.ev)}」</div>`:''}</td></tr>`;
   d.innerHTML=`<div class="iv-modal-box" role="dialog" aria-modal="true" aria-label="反映する内容の確認"><h4>反映する内容の確認（${rows.filter(r=>!r.err).length}項目）</h4>
     <div class="iv-mbody"><p style="margin:2px 0 10px;font-size:14px">チェックした項目だけアセスメントに入ります。<b>空欄の項目</b>は最初からチェック済み、<b>記入済みの項目（上書き）</b>はチェックなしです。内容を確認してから反映してください。</p>
     ${rows.length?`<table><colgroup><col class="c"><col class="l"><col class="o"><col></colgroup><thead><tr><th></th><th>項目</th><th>今の記入</th><th>${E(head)}</th></tr></thead><tbody>${rows.map(tr).join('')}</tbody></table>`:'<p>反映できる新しい内容はありませんでした。</p>'}
@@ -12875,7 +12883,7 @@ function reviewDialog(a,rows,questions,head='AIの記入案'){return new Promise
   document.body.appendChild(d);
   d.addEventListener('click',e=>{const b=e.target.closest('[data-r]');if(!b)return;const r=b.dataset.r;
     if(r==='all'||r==='none'){d.querySelectorAll('input[data-i]:not(:disabled)').forEach(x=>x.checked=r==='all');return}
-    const pick=r==='1'?[...d.querySelectorAll('input[data-i]:checked')].map(x=>rows[+x.dataset.i]):null;d.remove();res(pick)})})}
+    const pick=r==='1'?[...d.querySelectorAll('input[data-i]:checked')].map(x=>{const r=rows[+x.dataset.i],t=d.querySelector(`textarea[data-e="${x.dataset.i}"]`);return t?{...r,v:t.value.trim()}:r}):null;d.remove();res(pick)})})}
 async function applyAnswer(){const a=selectedAssessment();if(!a)return;const ta=document.getElementById('ivAns');const t=ta?ta.value:'';
   if(!t.trim()){msg('AIの回答を貼り付けてから押してください。');return}
   let ans;try{ans=L().parseAnswer(t)}catch(e){msg('AIの回答を読み取れませんでした。回答全体をコピーして貼り付けてください。\n（'+e.message+'）');return}
@@ -12957,6 +12965,226 @@ try{render()}catch(e){console.warn(e)}
 })();
 </script>
 
+<!-- ===== 追加：認定情報の書類（スキャン）の様式に合わせた読み取り ===== -->
+<script id="nintei-reader">
+/* 認定情報の書類（スキャン）を、様式の形を手がかりに読む */
+(function(){
+const mk=(w,h)=>{const c=document.createElement('canvas');c.width=Math.max(1,Math.round(w));c.height=Math.max(1,Math.round(h));return c};
+const darkOf=(g,W,H)=>{const d=g.getImageData(0,0,W,H).data,o=new Uint8Array(W*H);for(let i=0,j=0;i<o.length;i++,j+=4)o[i]=(d[j]*3+d[j+1]*6+d[j+2])/10<150?1:0;return o};
+/* 傾き：横罫線・文字の行がいちばんはっきり分かれる角度を探す */
+function skew(cv){const w=900,h=Math.round(cv.height*w/cv.width),c=mk(w,h),g=c.getContext('2d',{willReadFrequently:true});g.drawImage(cv,0,0,w,h);const d=g.getImageData(0,0,w,h).data,pts=[];
+  for(let y=Math.round(h*.03);y<h*.97;y++)for(let x=Math.round(w*.04);x<w*.96;x++)if(d[(y*w+x)*4]<140)pts.push([x,y]);
+  const score=a=>{const t=Math.tan(a*Math.PI/180),b=new Float64Array(h+80);for(const [x,y] of pts)b[Math.round(y-(x-w/2)*t)+40]++;let s=0;for(const v of b)s+=v*v;return s};
+  let best=0,bs=-1;for(let a=-2;a<=2.001;a+=.2){const s=score(a);if(s>bs){bs=s;best=a}}for(let a=best-.18,e=best+.181;a<=e;a+=.04){const s=score(a);if(s>bs){bs=s;best=a}}return best}
+async function render(page,long=4000){const b=page.getViewport({scale:1}),S=long/Math.max(b.width,b.height),vp=page.getViewport({scale:S}),r=mk(vp.width,vp.height),g=r.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,r.width,r.height);await page.render({canvasContext:g,viewport:vp}).promise;
+  const a=skew(r),c=mk(r.width,r.height),q=c.getContext('2d',{willReadFrequently:true});q.fillStyle='#fff';q.fillRect(0,0,c.width,c.height);q.translate(c.width/2,c.height/2);q.rotate(-a*Math.PI/180);q.drawImage(r,-c.width/2,-c.height/2);q.setTransform(1,0,0,1,0,0);r.width=r.height=1;
+  return {cv:c,g:q,W:c.width,H:c.height,angle:a,dark:darkOf(q,c.width,c.height)}}
+/* 罫線：幅のある帯で見て、少しの曲がりや途切れを許す */
+function hLines(p,x0,x1,y0,y1,min,band=4){const {dark,W}=p,n=x1-x0,cov=[];
+  for(let y=y0;y<y1;y++){let c=0;for(let x=x0;x<x1;x+=2){let v=0;for(let k=-band;k<=band&&!v;k++){const yy=y+k;if(yy>=0&&yy<p.H)v=dark[yy*W+x]}c+=v}cov.push(c*2/n)}
+  return peaks(cov,min).map(i=>i+y0)}
+function vLines(p,x0,x1,y0,y1,min,band=4){const {dark,W}=p,n=y1-y0,cov=[];
+  for(let x=x0;x<x1;x++){let c=0;for(let y=y0;y<y1;y+=2){let v=0;for(let k=-band;k<=band&&!v;k++){const xx=x+k;if(xx>=0&&xx<W)v=dark[y*W+xx]}c+=v}cov.push(c*2/n)}
+  return peaks(cov,min).map(i=>i+x0)}
+function peaks(c,min){const o=[];for(let i=0;i<c.length;i++)if(c[i]>=min){let j=i;while(j+1<c.length&&c[j+1]>=min)j++;o.push(Math.round((i+j)/2));i=j}return o}
+window.cpNR={mk,skew,render,hLines,vLines,peaks,darkOf};
+})();
+(function(){
+const N=window.cpNR,{mk,hLines,vLines}=N;
+/* 認定調査の項目（様式の並び順）。[番号, 見出し, 選択肢（軽い順。先頭は空欄のときの意味）] */
+const H4=['介助されていない','見守り等','一部介助','全介助'],H3=['介助されていない','一部介助','全介助'],F3=['ない','ときどきある','ある'],GR=['つかまらないでできる','つかまれば可','できない'],YN=['できる','できない'];
+const SV=[
+ ['1-3','寝返り',GR],['1-4','起き上がり',GR],['1-5','座位保持',['できる','自分で支えれば可','支えが必要','できない']],['1-6','両足での立位',['支えなしでできる','支えが必要','できない']],['1-7','歩行',GR],['1-8','立ち上がり',GR],['1-9','片足での立位',['支えなしでできる','支えが必要','できない']],['1-10','洗身',['介助されていない','一部介助','全介助','行っていない']],['1-11','つめ切り',H3],
+ ['1-12','視力',['普通','1m先が見える','目の前が見える','ほとんど見えず','判断不能']],['1-13','聴力',['普通','やっと聞こえる','大声が聞こえる','ほとんど聞こえず','判断不能']],
+ ['2-1','移乗',H4],['2-2','移動',H4],['2-3','えん下',['できる','見守り等','できない']],['2-4','食事摂取',H4],['2-5','排尿',H4],['2-6','排便',H4],['2-7','口腔清潔',H3],['2-8','洗顔',H3],['2-9','整髪',H3],['2-10','上衣の着脱',H4],['2-11','ズボン等の着脱',H4],['2-12','外出頻度',['週1回以上','月1回以上','月1回未満']],
+ ['3-1','意思の伝達',['できる','ときどきできる','ほとんど不可','できない']],['3-2','毎日の日課を理解',YN],['3-3','生年月日をいう',YN],['3-4','短期記憶',YN],['3-5','自分の名前をいう',YN],['3-6','今の季節を理解',YN],['3-7','場所の理解',YN],['3-8','徘徊',F3],['3-9','外出して戻れない',F3],
+ ...['被害的','作話','感情が不安定','昼夜逆転','同じ話をする','大声を出す','介護に抵抗','落ち着きなし','一人で出たがる','収集癖','物や衣類を壊す','ひどい物忘れ','独り言・独り笑い','自分勝手に行動する','話がまとまらない'].map((t,i)=>['4-'+(i+1),t,F3]),
+ ['5-1','薬の内服',H4],['5-2','金銭の管理',H4],['5-3','日常の意思決定',['できる','特別な場合以外可','日常的に困難','できない']],['5-4','集団への不適応',F3],['5-5','買い物',H4],['5-6','簡単な調理',H4]];
+/* 様式の表は68行の等間隔。各項目の行の位置 */
+const ROW={};{let r=11;for(const s of SV){const [g,n]=s[0].split('-').map(Number);if(n===1&&g>1)r++;ROW[s[0]]=r++}}
+const PALSY=[['左上肢',2],['右上肢',3],['左下肢',4],['右下肢',5],['その他',6]],CONT=[['肩関節',7],['股関節',8],['膝関節',9],['その他',10]];
+/* 文字の近さ（0〜1）。決まった言葉との照合に使う */
+const cl=s=>String(s||'').normalize('NFKC').replace(/[\s　|・.,。、:;'"`´’‘“”\-_ー—‐~〜*!\[\]()（）「」<>=+/\\]/g,'');
+function sim(a,b){a=cl(a);b=cl(b);if(!a||!b)return 0;const m=a.length,n=b.length,d=[...Array(n+1).keys()];for(let i=1;i<=m;i++){let p=d[0];d[0]=i;for(let j=1;j<=n;j++){const t=d[j];d[j]=Math.min(d[j]+1,d[j-1]+1,p+(a[i-1]===b[j-1]?0:1));p=t}}return 1-d[n]/Math.max(m,n)}
+const KEY=[[/部/,'一部介助'],[/全/,'全介助'],[/守/,'見守り等'],[/必|要/,'支えが必要'],[/特|別|以外/,'特別な場合以外可'],[/つか|かま/,'つかまれば可'],[/行って/,'行っていない']];
+function best(t,list){for(const [re,v] of KEY)if(re.test(t)&&list.includes(v)&&sim(t,v)>=.4)return {v,s:1,gap:1};const s=list.map(x=>[sim(t,x),x]).sort((a,b)=>b[0]-a[0]);return {v:s[0][1],s:s[0][0],gap:s[0][0]-(s[1]?s[1][0]:0)}}
+/* 切り出して読む。罫線に触れないよう内側だけ、字の大きさをそろえる */
+function crop(p,x0,y0,x1,y1,scale=1,pad=24){x0=Math.max(0,x0);y0=Math.max(0,y0);x1=Math.min(p.W,x1);y1=Math.min(p.H,y1);const w=x1-x0,h=y1-y0,c=mk(w*scale+pad*2,h*scale+pad*2),g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.imageSmoothingQuality='high';g.drawImage(p.cv,x0,y0,w,h,pad,pad,w*scale,h*scale);return c}
+/* 文字があるか：点々のごみを除き、字の幅ぶんのインクがあるかを見る */
+function ink(p,x0,y0,x1,y1){const w=x1-x0,h=y1-y0;const row=new Uint8Array(h);for(let y=0;y<h;y++){let n=0;for(let x=x0;x<x1;x++)n+=p.dark[(y+y0)*p.W+x];row[y]=n>w*.45?1:0}let cols=0;for(let x=x0;x<x1;x++){let n=0;for(let y=y0;y<y1;y++)if(!row[y-y0])n+=p.dark[y*p.W+x];if(n>=2&&n<h*.92)cols++}return cols/h}
+async function rec(w,c,psm,extra){await w.setParameters({tessedit_pageseg_mode:String(psm),tessedit_char_whitelist:'',...(extra||{})});return (await w.recognize(c)).data.text||''}
+function findSurvey(p){const {W,H}=p,y0=Math.round(H*.25),y1=Math.round(H*.75),v=vLines(p,Math.round(W*.45),W-8,y0,y1,.8,8);
+  for(let a=0;a<v.length;a++)for(let d=a+3;d<v.length;d++)for(let b=a+1;b<d-1;b++)for(let c=b+1;c<d;c++){const t=v[d]-v[a];if(t<W*.35)continue;if(Math.abs((v[b]-v[a])/t-.43)<.025&&Math.abs((v[c]-v[a])/t-.70)<.025){
+    /* 縦線を上下にたどる（紙のゆがみで少しずつずれるため、位置を追いかける） */
+    const tr=[a,b,c,d].map(k=>follow(p,v[k],Math.round(H*.5)));const top=Math.min(tr[0].top,tr[3].top),bot=Math.max(tr[0].bot,tr[3].bot);
+    const xs=y=>tr.map(t=>t.at(Math.round(y)));
+    return {xs,top,bot}}}
+  return null}
+function follow(p,x0,ym){const {dark,W,H}=p,xs=new Map();let top=ym,bot=ym;
+  for(const dir of [-1,1]){let x=x0,miss=0;for(let y=ym;y>4&&y<H-4&&miss<70;y+=dir){let hit=null;for(let q=0;q<=5&&hit===null;q++)for(const s of [-1,1]){const xx=Math.round(x)+q*s;if(dark[y*W+xx]){hit=xx;break}}
+    if(hit===null){miss++;continue}miss=0;x+=Math.max(-.2,Math.min(.2,hit-x));xs.set(y,x);if(dir<0)top=y;else bot=y}}
+  return {top,bot,at:y=>{for(let q=0;q<400;q++){if(xs.has(y-q))return Math.round(xs.get(y-q));if(xs.has(y+q))return Math.round(xs.get(y+q))}return x0}}}
+async function readSurvey(p,w,step){const f=findSurvey(p);if(!f)return null;  const {xs}=f;let edge;{/* 行の境目：見つけた横罫線を使う。紙の伸び縮みで行の高さは少しずつ変わる */
+    const x=xs((f.top+f.bot)/2),h0=hLines(p,x[0]+12,x[3]-12,Math.max(0,f.top-60),Math.min(p.H,f.bot+60),.6,4),g=h0.slice(1).map((v,i)=>v-h0[i]).sort((a,b)=>a-b),md=g[g.length>>1];if(!md||h0.length<40)return null;
+    const h=[h0[0]];for(const y of h0.slice(1)){const d=y-h[h.length-1];if(d<md*.5)continue;const k=Math.round(d/md);for(let q=1;q<k;q++)h.push(Math.round(h[h.length-1]+(y-h[h.length-1])/(k-q+1)));h.push(y)}
+    /* 69本の並びのうち、見出しが実際に合う位置を選ぶ */
+    let bb=null;for(let o=0;o+68<h.length;o++){let k=0;for(const id of ['1-3','1-7','2-4','2-12','3-4','4-12','5-3']){const r=ROW[id],a=h[o+r],b=h[o+r+1],q=(b-a)*.13,xx=xs((a+b)/2),t=await rec(w,crop(p,xx[0]+12,a+q,xx[1]-12,b-q,1.2),7);k+=sim(t.replace(/^[^ぁ-んァ-ヶ一-龥]+/,''),SV.find(z=>z[0]===id)[1])}if(!bb||k>bb[0])bb=[k,o]}
+    if(!bb)return null;edge=h.slice(bb[1],bb[1]+69);f.edge=edge;f.top=edge[0];f.bot=edge[68];f.fit=bb[0]}
+  const ph=(f.bot-f.top)/68,m=Math.round(ph*.13);
+const cell=(r,c)=>{const x=xs((edge[r]+edge[r+1])/2);return [x[c]+12,edge[r]+m,x[c+1]-12,edge[r+1]-m]};
+  /* 様式の確かめ：目印の行の見出しが合っているか */
+  let ok=0;const marks=['1-3','1-7','1-13','2-4','2-12','3-1','3-4','4-7','4-12','5-1','5-5'];const seen=[];
+  for(const id of marks){const s=SV.find(x=>x[0]===id),t=await rec(w,crop(p,...cell(ROW[id],0),1.2),7),k=sim(t.replace(/^[\s\d!lI|.,、。]+/,''),s[1]);seen.push([id,t.trim(),+k.toFixed(2)]);if(k>=.5)ok++}
+  if(ok<6)return {fail:1,seen};
+  const out={},raw=[];for(const [id,lab,opts] of SV){step&&step(`基本調査の表を読み取っています（${id} ${lab}）`);const c=cell(ROW[id],1),k=ink(p,...c);
+    if(k<.7){out[id]={v:opts[0],blank:true};continue}
+    const t=await rec(w,crop(p,...c,1.3),7),b=best(t,opts);raw.push([id,t.trim(),b.v,+b.s.toFixed(2),+b.gap.toFixed(2),+k.toFixed(1)]);out[id]=b.s>=.5&&b.gap>=.12?{v:b.v}:{v:null,t:t.trim()}}
+  const yes=async list=>{const o=[];for(const [l,r] of list){const c=cell(r,1);if(ink(p,...c)>=.7){const t=await rec(w,crop(p,...c,1.3),7);if(best(t,['ある','ない']).v==='ある')o.push(l)}}return o};
+  return {items:out,palsy:await yes(PALSY),cont:await yes(CONT),raw,seen,f}}
+/* 特記事項のページ：横線で区切られた行を、見出し・選んだ内容・文章の3列に分けて読む */
+async function readNotes(p,w,step){const {W,H}=p,hs=hLines(p,Math.round(W*.06),Math.round(W*.92),Math.round(H*.1),Math.round(H*.98),.85,5).filter((y,i,a)=>!i||y-a[i-1]>H*.008);if(hs.length<3)return null;
+  let L=W,R=0;{const y=hs[1];for(let x=8;x<W-8;x++){let v=0;for(let k=-8;k<=8&&!v;k++)v=p.dark[(y+k)*W+x];if(v){let run=0;for(let q=x;q<Math.min(W,x+60);q++){let z=0;for(let k=-8;k<=8&&!z;k++)z=p.dark[(y+k)*W+q];run+=z}if(run>55){L=Math.min(L,x);R=Math.max(R,x+58)}}}}
+  const wd=R-L,X=f=>Math.round(L+wd*f),rows=[];
+  for(let i=1;i<hs.length-1;i++){const a=hs[i]+8,b=hs[i+1]-7;if(b-a<H*.012)continue;step&&step(`特記事項を読み取っています（${i}／${hs.length-2}）`);
+    const lab=(await rec(w,crop(p,X(.11),a,X(.315),b),6)).trim(),val=(await rec(w,crop(p,X(.32),a,X(.505),b),6)).trim(),txt=(await rec(w,crop(p,X(.508),a,R+Math.round(wd*.025),b,1.0),6)).trim();const no=(await rec(w,crop(p,X(.025),a,X(.112),b,1.2),6)).trim();rows.push({no,lab,val,txt,box:[X(.32),a,X(.505),b]})}
+  return {rows,L,R,hs}}
+Object.assign(N,{SV,ROW,sim,best,cl,crop,ink,rec,findSurvey,readSurvey,readNotes});
+})();
+(function(){
+const N=window.cpNR,{mk,hLines,vLines,crop,sim}=N;
+/* チェック欄（□と☑）を形で見つける。4辺のうち欠けがあっても拾い、中の斜線の有無で判定する */
+function boxes(p,x0,y0,x1,y1){const {dark,W}=p,w=x1-x0,h=y1-y0,D=(x,y)=>dark[(y+y0)*W+x+x0];
+  const hr=new Int32Array((w+1)*h),vr=new Int32Array(w*(h+1));
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){const a=D(x,y)||(y&&D(x,y-1))||(y<h-1&&D(x,y+1))?1:0;hr[y*(w+1)+x+1]=hr[y*(w+1)+x]+a;const b=D(x,y)||(x&&D(x-1,y))||(x<w-1&&D(x+1,y))?1:0;vr[(y+1)*w+x]=vr[y*w+x]+b}
+  const H=(x,y,n)=>(hr[y*(w+1)+x+n]-hr[y*(w+1)+x])/n,V=(x,y,n)=>(vr[(y+n)*w+x]-vr[y*w+x])/n,c=[];
+  const u=p.H/4000;for(let s=Math.round(26*u);s<=Math.round(38*u);s+=2)for(let y=1;y<h-s-1;y++)for(let x=1;x<w-s-1;x++){const l=V(x,y,s);if(l<.45)continue;const t=H(x,y,s),b=H(x,y+s,s),r=V(x+s,y,s);const v=[l,t,b,r].sort((a,b)=>a-b),q=l+t+b+r;if(q<2.9||v[1]<.62||v[0]<.12)continue;c.push([q,x,y,s])}
+  c.sort((a,b)=>b[0]-a[0]);const o=[];for(const k of c){if(o.some(z=>Math.abs(z[1]-k[1])<k[3]*.8&&Math.abs(z[2]-k[2])<k[3]*.8))continue;o.push(k)}
+  /* 斜線（左下→右上）から離れたインクが多いものは漢字とみなす */
+  const inf=o.map(([q,x,y,s])=>{const sd=[V(x,y,s),H(x,y,s),H(x,y+s,s),V(x+s,y,s)].sort((a,b)=>a-b),m=Math.max(4,Math.round(s*.17));let off=0,all=0,n=0,ad=0;
+    for(let j=m;j<=s-m;j++)for(let i=m;i<=s-m;i++){const v=D(x+i,y+j);n++;if(v){all++;if(Math.abs(i+j-s)>s*.24)off++}}
+    for(let i=m;i<=s-m;i++){let v=0;for(let k=-4;k<=4&&!v;k++)v=D(x+i,Math.min(h-1,Math.max(0,y+s-i+k)));ad+=v?1:0}
+    return {x:x+x0,y:y+y0,s,sd,ink:all/n,off:off/n,ad:ad/(s-2*m+1)}});
+  const clean=inf.filter(b=>b.sd[0]>.9&&b.ink<.02).map(b=>b.s).sort((a,b)=>a-b);if(clean.length<3)return [];const ref=clean[clean.length>>1];
+  return inf.filter(b=>Math.abs(b.s-ref)<=3*u+1).map(b=>({...b,on:b.ink<.05&&b.sd[1]>=.8&&b.sd[0]>=.25?0:b.ad>=.72&&b.off<.06&&b.ink<.45&&b.sd[1]>=.7?1:null})).filter(b=>b.on!==null)}
+/* 下線・枠線を消して切り出す */
+function ruleless(p,x0,y0,x1,y1,sc=1){y0=Math.max(0,Math.round(y0));y1=Math.min(p.H,Math.round(y1));const c=crop(p,x0,y0,x1,y1,1,24),g=c.getContext('2d');g.fillStyle='#fff';wipe(p,g,x0,y0,x1,y1,24);if(sc===1)return c;const o=mk(c.width*sc,c.height*sc),q=o.getContext('2d');q.imageSmoothingQuality='high';q.drawImage(c,0,0,o.width,o.height);return o}
+function wipe(p,g,x0,y0,x1,y1,pad){const mn=Math.round(p.W*.045);for(let y=y0;y<y1;y++){let st=-1,gap=0,last=-1;for(let x=x0;x<=x1;x++){const v=x<x1&&p.dark[y*p.W+x];if(v){if(st<0)st=x;last=x;gap=0}else if(st>=0&&(++gap>3||x===x1)){if(last-st>mn)g.fillRect(st-x0+pad-1,y-y0+pad-1,last-st+3,3);st=-1}}}}
+/* 範囲を読み、チェック欄を ☑ □ として文の中に戻す */
+async function readChecked(p,w,x0,y0,x1,y1,psm=6){const bx=boxes(p,x0,y0,x1,y1),pad=24,c=crop(p,x0,y0,x1,y1,1,pad),g=c.getContext('2d');g.fillStyle='#fff';for(const b of bx)g.fillRect(b.x-x0+pad-4,b.y-y0+pad-4,b.s+9,b.s+9);
+  {const mn=Math.round(p.W*.045);for(let y=y0;y<y1;y++){let st=-1,gap=0,last=-1;for(let x=x0;x<=x1;x++){const v=x<x1&&p.dark[y*p.W+x];if(v){if(st<0)st=x;last=x;gap=0}else if(st>=0&&(++gap>3||x===x1)){if(last-st>mn)g.fillRect(st-x0+pad-1,y-y0+pad-1,last-st+3,3);st=-1}}}}
+  await w.setParameters({tessedit_pageseg_mode:String(psm),tessedit_char_whitelist:''});const r=await w.recognize(c,{},{blocks:true,text:true}),lines=[];
+  for(const bl of r.data.blocks||[])for(const pa of bl.paragraphs||[])for(const l of pa.lines||[]){const it=l.words.map(q=>({x:q.bbox.x0-pad+x0,e:q.bbox.x1-pad+x0,t:q.text}));if(it.length)lines.push({y0:l.bbox.y0-pad+y0,y1:l.bbox.y1-pad+y0,it})}
+  for(const b of bx){const cy=b.y+b.s/2;let m=null,d=1e9;for(const l of lines){const k=Math.abs((l.y0+l.y1)/2-cy);if(k<d){d=k;m=l}}if(!m||d>b.s*1.3){m={y0:b.y,y1:b.y+b.s,it:[]};lines.push(m)}m.it.push({x:b.x,e:b.x+b.s,t:b.on?'☑':'□',b:1})}
+  lines.sort((a,b)=>a.y0+a.y1-b.y0-b.y1);
+  return {bx,at:lines.map(l=>[l.y0,l.y1]),lines:lines.map(l=>{l.it.sort((a,b)=>a.x-b.x);let o='',e=null;for(const t of l.it){if(t.b)o+=' ';else if(e!==null&&t.x-e>40)o+='　';o+=t.t;e=t.e}return o.trim()})}}
+Object.assign(N,{boxes,readChecked,ruleless});
+})();
+
+(function(){
+const N=window.cpNR,{render,readSurvey,readNotes,readChecked,crop,rec,sim,best,SV,ink,ruleless}=N;
+const J='一-龥々ぁ-んァ-ヶー';
+/* 読み取った文章の字の間の空白・行末のごみを取る */
+const sp=s=>String(s||'').replace(/[ \t　]+/g,' ').replace(new RegExp('(['+J+'、。「」（）・0-9]) (?=['+J+'、。「」（）・0-9])','g'),'$1').replace(new RegExp('(['+J+'、。「」（）・]) (?=[A-Za-z(])|([)]) (?=['+J+'])','g'),'$1$2').trim();
+const prose=s=>sp(String(s||'').split('\n').map(l=>l.trim().replace(/[ ]*[*:!|+`'’・_\-]+$/,'')).filter(Boolean).join('')).replace(/([。、])[,.、。]+/g,'$1').replace(/ー(?=\d)|(?<=\d)[ー一](?=\d)/g,'-').replace(/[ーニ]{3,}/g,'').replace(/([月火水木金土日])[へ~〜](?=[月火水木金土日](?:\s*[)）]|まで|曜))/g,'$1～').replace(/(週|月|日中)(\d)[^\d回、。]{1,3}(\d)回/g,'$1$2～$3回').replace(/1\s?[HB]\s?(?=\d(?:[～-]\d)?回)/g,'1日').replace(/([。、])\s+/g,'$1').replace(/\s+([。、）)])/g,'$1').replace(/「([^」「]{2,12})(?:】|1】」|\])\s*を/g,'「$1」を');
+const n2=t=>String(t||'').normalize('NFKC').replace(/\s/g,'').replace(/[OoＯ]/g,'0').replace(/[il!|]/g,'1');
+/* R08/10/05 の形。「/」が 7 に見えることがある。暦に無い日付は採らない */
+function rdate(t){const m=/R\.?0*(\d{1,2})[^\d]?(\d\d)[^\d]?7?(\d\d)(?!\d)/.exec(n2(t).replace(/(\d\d)7(\d\d)(?!\d)/,'$1/$2'));if(!m)return '';const y=2018+ +m[1],d=new Date(Date.UTC(y,m[2]-1,+m[3]));return d.getUTCMonth()===m[2]-1&&d.getUTCDate()===+m[3]?d.toISOString().slice(0,10):''}
+const wa=d=>{const [y,m,k]=d.split('-').map(Number);return `令和${y-2018}年${m}月${k}日`};
+const level=t=>{t=n2(t);const m=/([1-5])\D*$/.exec(t);if(/非該当/.test(t))return '非該当';if(!m)return '';if(/支|援/.test(t))return m[1]<3?'要支援'+m[1]:'';return /介|護/.test(t)?'要介護'+m[1]:''};
+const vote=a=>{const c={};a.filter(Boolean).forEach(x=>c[x]=(c[x]||0)+1);const s=Object.entries(c).sort((x,y)=>y[1]-x[1]);return s.length&&(s.length===1||s[0][1]>s[1][1])?s[0][0]:''};
+/* 同じ所を大きさを変えて読み、句読点で区切った部分ごとに、ほかの読みと一番近いものを採る */
+const near=(a,b)=>{const p=[...a],q=[...b];let d=q.map((_,j)=>j+1),n=q.length;if(!n)return p.length;for(let i=0;i<p.length;i++){let g=i,l=i+1;for(let j=0;j<n;j++){const v=Math.min(d[j]+1,l+1,g+(p[i]===q[j]?0:1));g=d[j];d[j]=v;l=v}}return d[n-1]};
+const mid=a=>a.map((x,i)=>[a.reduce((s,y)=>s+near(x,y),0)+i*.01,x]).sort((x,y)=>x[0]-y[0])[0][1];
+function agree(reads){const go=(rs,seps)=>{if(!seps.length)return mid(rs);const c=seps[0],ps=rs.map(r=>r.split(c)),n=ps.map(p=>p.length),want=+Object.entries(n.reduce((o,k)=>(o[k]=(o[k]||0)+1,o),{})).sort((a,b)=>b[1]-a[1])[0][0],ok=ps.filter(p=>p.length===want);
+    if(ok.length<2)return mid(rs);return Array.from({length:want},(_,i)=>go(ok.map(p=>p[i]),seps.slice(1))).join(c)};return go(reads,['。','、'])}
+/* 自立度。ローマ数字は読み違えやすいので、縦線の数を数える */
+function roman(p,x0,y0,x1,y1){const D=(x,y)=>p.dark[y*p.W+x],col=x=>{let n=0;for(let y=y0;y<y1;y++)n+=D(x,y);return n};
+  let a=y1,b=y0;for(let y=y0;y<y1;y++){let n=0;for(let x=x0;x<x1;x++)n+=D(x,y);if(n>2){a=Math.min(a,y);b=Math.max(b,y)}}const h=b-a;if(h<12)return '';
+  const cs=[];let s=-1;for(let x=x0;x<=x1;x++){const v=x<x1&&col(x)>1;if(v&&s<0)s=x;if(!v&&s>=0){if(x-s>1)cs.push([s,x]);s=-1}}if(cs.length<1)return '';
+  const last=cs[cs.length-1],top=c=>{for(let y=a;y<=b;y++)for(let x=c[0];x<c[1];x++)if(D(x,y))return y;return b};
+  const runs=(l,r,y)=>{const o=[];let s=-1;for(let x=l;x<=r;x++){const v=x<r&&D(x,y);if(v&&s<0)s=x;if(!v&&s>=0){o.push((s+x)/2);s=-1}}return o};
+  const suf=cs.length>1&&last[1]-last[0]<h*.95?(top(last)-a>h*.2?'a':'b'):'',end=suf?last[0]:last[1],cnt={};
+  for(let k=.35;k<.7;k+=.05){const n=runs(cs[0][0],end,Math.round(a+h*k)).length;cnt[n]=(cnt[n]||0)+1}
+  const n=+Object.entries(cnt).sort((x,y)=>y[1]-x[1])[0][0];
+  if(suf&&(n===2||n===3))return (n===2?'Ⅱ':'Ⅲ')+suf;return !suf&&n===1?'Ⅰ':''}
+/* 様式の基準位置：見本の表の行の高さ。紙の伸び縮みがあっても、行を基準に他の欄の位置を求める */
+const E0=[0];'42,40,41,41,40,41,41,41,41,41,41,42,40,42,41,40,41,40,41,41,39,41,41,41,41,41,41,41,41,42,40,42,40,42,41,41,42,42,41,42,42,41,43,41,42,42,43,43,42,42,43,43,43,42,43,42,42,43,43,43,43,44,43,43,43,43,43,43'.split(',').forEach(d=>E0.push(E0[E0.length-1]+ +d));
+const qOf=v=>{const y=(v-231)/1205*E0[68];if(y<0)return y/41;if(y>E0[68])return 68+(y-E0[68])/43;let i=0;while(i<67&&E0[i+1]<y)i++;return i+(y-E0[i])/(E0[i+1]-E0[i])};
+/* 1枚目：認定情報（事務局用） */
+async function sheet(p,w,step){const r=await readSurvey(p,w,step);if(!r||!r.items)return null;const f=r.f,xs=f.xs((f.top+f.bot)/2),k=(xs[3]-xs[0])/505,U=u=>Math.round(xs[0]+(u-573)*k),V=v=>{const q=qOf(v);if(q<0||q>68)return Math.round(q<0?f.top+q*(f.edge[8]-f.edge[0])/8:f.bot+(q-68)*(f.edge[68]-f.edge[60])/8);const i=Math.min(67,Math.floor(q));return Math.round(f.edge[i]+(f.edge[i+1]-f.edge[i])*(q-i))};
+  const at=(x0,y0,x1,y1)=>[U(x0),V(y0),U(x1),V(y1)],rd=async(b,sc=1.4,ex)=>(await rec(w,crop(p,...at(...b),sc),7,ex)).trim(),num={tessedit_char_whitelist:'0123456789'};
+  step('認定の結果を読み取っています');const m={},t=['［様式］認定情報（基本調査の結果）'];
+  const ins=/\d{10}/.exec(n2(await rd([155,248,300,266],1.3,num)));m.ins=ins?ins[0]:'';
+  m.level=level(await rd([160,405,300,423],1.5));m.start=rdate(await rd([235,423,325,442]));m.end=rdate(await rd([335,423,415,442]));
+  if(m.end&&new Date(Date.parse(m.end)+864e5).getUTCDate()!==1)m.end='';
+  const head=sp(await rec(w,crop(p,U(30),V(100),U(1080),V(182),1),6));m.alone=/独居/.test(head);m.sex=/性別[^男女]{0,3}([男女])/.exec(head)?.[1]||'';m.kind=(/(変更|更新|新規)\s*申/.exec(head)||[])[1]||'';
+  const dis=async b=>disv(await rd(b));
+  m.dE=await dis([250,876,350,895]);m.dD=await dis([420,876,500,895]);m.nE=roman(p,...at(272,896,330,913));m.nD=roman(p,...at(425,896,482,913));
+  const op={id:'d7',v:''};op.v=best(await rd([290,1569,555,1587]),['自立','いくらか困難','見守りが必要','判断できない']);const op6=best(await rd([290,1552,555,1570]),['問題なし','問題あり']);
+  if(m.level)t.push('二次判定結果 | '+m.level);if(m.start&&m.end&&m.start<m.end)t.push(`認定有効期間 | ${wa(m.start)}～${wa(m.end)}`);if(m.kind)t.push('申請区分 | '+m.kind+'申請');if(m.alone)t.push('家族状況 | 独居');
+  t.push(`障害高齢者自立度 | 認定調査 ${m.dE||'？'} | 主治医意見書 ${m.dD||'？'}`,`認知症高齢者自立度 | 認定調査 ${m.nE||'？'} | 主治医意見書 ${m.nD||'？'}`);
+  if(op6.s>=.6)t.push('意見書の短期記憶 | '+op6.v);if(op.v.s>=.5)t.push('意見書の認知能力 | '+op.v.v);
+  for(const [id,lab] of SV){const x=r.items[id];t.push(`${id} ${id==='3-5'?'自分の名をいう':lab} | ${x.v||'？'} | ${x.blank?'（空欄）':x.v?'':'読み取れず'}`)}
+  t.push('1-1 麻痺 | '+(r.palsy.join('、')||'ない')+' | ','1-2 拘縮 | '+(r.cont.join('、')||'ない')+' | ');
+  /* 現在のサービス利用状況：回数が入っている行だけ */
+  const SVC=['訪問型サービス','訪問介護','介護予防訪問入浴介護','介護予防訪問看護','介護予防訪問リハビリテーション','介護予防居宅療養管理指導','通所型サービス','通所介護','介護予防通所リハビリテーション','介護予防短期入所生活介護','介護予防短期入所療養介護','介護予防福祉用具貸与','介護予防認知症対応型通所介護','介護予防小規模多機能型居宅介護'];
+  /* 点線で区切られた行ごとに、回数の列を読む */
+  const v0=v=>Math.round(f.top+(f.bot-f.top)*(v-231)/1205);
+  {const x0=U(45),x1=U(540),ls=[];for(let y=v0(1068);y<Math.min(p.H,v0(1392));y++){let n=0;for(let x=x0;x<x1;x++)n+=p.dark[y*p.W+x];n/=x1-x0;if(n>.4){const l=ls[ls.length-1];if(l&&y-l.e<6){l.e=y;if(n>l.n){l.n=n;l.y=y}}else ls.push({y,e:y,n})}}
+    const rs=[];for(let i=0;i+1<ls.length;i++){const a=ls[i].y+7,b=ls[i+1].y-6;if(b-a>=20&&b-a<=60)rs.push([a,b])}
+    const c=async([a,b],q,sc,psm,ex)=>(await rec(w,crop(p,U(q[0]),a,U(q[1]),b,sc),psm,ex)).trim(),hit=[];
+    for(const [i,r] of rs.entries()){const x=n2(await c(r,[414,456],1.5,7,num));if(!/^[1-9]\d?$/.test(x))continue;if(x.length===1&&n2(await c(r,[414,456],1.2,8,num))!==x)continue;hit.push([i,x])}
+    if(hit.length){/* 名前は潰れて読みにくいので、表の並び順が様式と合っていれば順番で決める */
+      const OD=['訪問型サービス','介護予防訪問入浴介護','介護予防訪問看護','介護予防訪問リハビリテーション','介護予防居宅療養管理指導','通所型サービス','介護予防通所リハビリテーション','介護予防短期入所生活介護','介護予防短期入所療養介護','介護予防特定施設入居者生活介護','介護予防福祉用具貸与','特定介護予防福祉用具販売','住宅改修','介護予防認知症対応型通所介護','介護予防小規模多機能型居宅介護','介護予防認知症対応型共同生活介護'];
+      const nm=[];for(const r of rs)nm.push(sp(await c(r,[42,400],1.3,7)).replace(/[(（].*$/,''));const k=rs.length>=16?OD.reduce((q,x,i)=>q+sim(nm[i],x),0)/16:0;
+      for(const [i,x] of hit){let v='';if(k>=.42)v=OD[i]||'';else{const l=best(nm[i],SVC);if(l.s>=.7&&l.gap>=.1)v=l.v}
+        t.push(v?`利用中のサービス | ${v} | 月${x}${/短期|小規模|認知症|特定施設/.test(v)?'日':/用具/.test(v)?'品目':'回'}`:`利用中のサービス（名前を読み取れず） | ？ | 月${x}`)}}}
+  if(!m.alone&&/独\s*居/.test(await rec(w,crop(p,U(525),v0(112),U(760),v0(142),1),6)))m.alone=true;if(m.alone&&!t.some(x=>/^家族状況/.test(x)))t.splice(1,0,'家族状況 | 独居');
+  return {t:t.join('\n'),m}}
+const disv=t=>{const x=n2(t).replace(/^[^ABCJ自8]*/,'').replace(/^8/,'B');return /^(?:[ABCJ][12])/.exec(x)?.[0]||(/自立/.test(x)?'自立':'')};
+/* 特記事項 */
+const LAB=[...SV.map(s=>[s[0],s[1],s[2]]),['1-1','麻痺の有無',null],['1-2','拘縮の有無',null],['0-0','調査概況',null],['7-1','障害高齢者自立度',null],['7-2','認知症高齢者自立度',null],['6-1','特別な医療',null]];
+async function notes(p,w,step){const r=await readNotes(p,w,step);if(!r)return null;const t=['［様式］認定調査の特記事項'],m={};let hit=0;const k=(r.R-r.L)/1070,X=x=>Math.round(r.L+(x-37)*k),Y=y=>Math.round(r.hs[0]+(y-254)*k);
+  let last=-1;const ord=i=>{const [g,n]=i.split('-').map(Number);return g*100+n};const rows=[];for(const q of r.rows){const pr0=/^\(?\s*(\d)\s*[-ー一]\s*(\d{1,2})\s*\)/.exec(String(q.txt||'').normalize('NFKC').trim());const no=pr0||/(\d)[^\d]{0,3}?(\d{1,2})$/.exec(n2(q.no).replace(/[^\d]+$/,'').replace(/^\D*/,'')),nid=no?no[1]+'-'+ +no[2]:'';const b=LAB.map(l=>[sim(q.lab,l[1])+(l[0]===nid?.35:0)-(ord(l[0])<=last&&l[0]!=='0-0'?.2:0),l]).sort((a,b)=>b[0]-a[0])[0];if(b[0]>=.42)last=Math.max(last,ord(b[1][0]));if(b[0]<.42){const x=prose(q.txt);if(x.length>12&&!/該当なし/.test(x))rows.push(`特記 | ？ | ${x}`);continue}hit++;const l=b[1];let v='';if(l[2]){const o=best(q.val,l[2][0]==='つかまらないでできる'?['できる',...l[2]]:l[1]==='両足での立位'?['できる',...l[2]]:l[2]);v=o.s>=.5&&o.gap>=.12?o.v:'？';if(v==='できる'&&/^(つかまらない|支えなし)/.test(l[2][0]))v=l[2][0]}
+    if(l[0]==='7-1')v=disv(q.val);if(l[0]==='7-2')v=roman(p,...q.box);
+    rows.push(`${l[0]} ${l[0]==='3-5'?'自分の名をいう':l[1]} | ${v} | ${prose(q.txt)}`)}
+  if(!hit||hit*2<r.rows.length)return null;
+  const g=async(a,b,c,d,ex)=>(await rec(w,crop(p,X(a),Y(b),X(c),Y(d),1.3),7,ex)).trim();
+  const nm=sp(await rec(w,crop(p,X(418),Y(165),X(585),Y(190),1.3),7)).replace(new RegExp('[^'+J+' ]','g'),'').trim(),ins=/\d{10}/.exec(n2(await g(148,167,245,191,{tessedit_char_whitelist:'0123456789'})));m.ins=ins?ins[0]:'';if(nm.length>=3)m.name=nm;
+  const bd=/([SHTM])\D?(\d\d)\D?(\d\d)\D?(\d\d)/.exec(n2(await g(668,163,765,186)).replace(/^[58$]/,'S'));if(bd){const y={M:1867,T:1911,S:1925,H:1988}[bd[1]]+ +bd[2],d=new Date(Date.UTC(y,bd[3]-1,+bd[4]));if(d.getUTCMonth()===bd[3]-1)m.birth=d.toISOString().slice(0,10)}
+  m.level=level(await g(1002,160,1085,186));
+  const sd=/(\d{1,2})[^\d](\d{1,2})[^\d]{1,2}(\d{1,2})/.exec(n2(await g(945,134,1060,157)));if(sd)m.judge=`${2018+ +sd[1]}-${sd[2].padStart(2,'0')}-${sd[3].padStart(2,'0')}`;
+  return {t:[...t,...rows].join('\n'),m}}
+/* 横長の太枠（身長・体重の数字の枠）を左から順に探し、内側の範囲を返す */
+function numBoxes(p,x0,y0,x1,y1){const D=(x,y)=>p.dark[y*p.W+x],mn=Math.round(p.W*.03),out=[];let top=[];
+  for(let y=y0;y<y1;y++){let s=-1;for(let x=x0;x<=x1;x++){const v=x<x1&&(D(x,y)||D(x,y+1));if(v&&s<0)s=x;if(!v&&s>=0){if(x-s>=mn&&x-s<p.W*.12)top.push([s,x,y]);s=-1}}}
+  const g=[];for(const t of top){const q=g.find(z=>Math.abs((z.a+z.b)/2-(t[0]+t[1])/2)<mn*.5);if(q){q.a=Math.min(q.a,t[0]);q.b=Math.max(q.b,t[1]);q.y.push(t[2])}else g.push({a:t[0],b:t[1],y:[t[2]]})}
+  for(const q of g){let k=0;for(let i=1;i<q.y.length;i++)if(q.y[i]-q.y[i-1]>q.y[k+1<q.y.length?k+1:k]-q.y[k])k=i-1;const u=q.y[k],d=q.y[k+1];if(!d||d-u<p.H*.005)continue;let a=q.a,b=q.b;const col=x=>{let n=0;for(let y=u+2;y<d-1;y++)n+=D(x,y);return n>(d-u)*.85};while(a<q.b&&(col(a)||a<q.a+4))a++;while(b>a&&(col(b)||b>q.b-4))b--;out.push([a+3,u+3,b-3,d-1])}
+  return out.sort((a,b)=>a[0]-b[0])}
+/* 主治医意見書。氏名・住所・医師名の欄は本文に入れない */
+async function opinion(p,w,step){const {W,H}=p,ti=sp(await rec(w,crop(p,W*.3,H*.02,W*.75,H*.16,1),6)),sim1=/意見書|主治医/.test(ti);if(!sim1)return null;step('主治医意見書を読み取っています');
+  const r=await readChecked(p,w,Math.round(W*.08),Math.round(H*.1),Math.round(W*.92),Math.round(H*.97)),l=r.lines.map(sp),m={};
+  let i=l.findIndex(x=>/傷病に関|診断名|特定疾病または/.test(x));if(i<0)i=l.findIndex(x=>/身体の状|利き腕|利き|四肢欠/.test(x));if(i<0)return null;
+  const up=l.slice(0,i).join('\n');const hp=/医療機関名\s*(.+?)(?:電話|\n|$)/.exec(up);if(hp)m.hospital=hp[1].replace(/[^一-龥々ぁ-んァ-ヶーA-Za-z0-9・ ]/g,'').trim().slice(0,24);
+  if(/申請者|連絡先|ふりがな/.test(up)){const ph=/(0\d{1,3})\s*[(（]\s*(\d{1,4})\s*[)）]\s*(\d{3,4})/.exec(up.split('医師')[0].normalize('NFKC'));if(ph)m.phone=`${ph[1]}-${ph[2]}-${ph[3]}`;const ad=/((?:北海道|東京都|京都府|大阪府|[一-龥]{2,3}県)[^\n　]+)/.exec(up.split('医師')[0]);if(ad)m.address=ad[1].replace(/\s/g,'')}
+  let body=l.slice(i);
+  const raw=async(a,b,z=1.3)=>(await rec(w,ruleless(p,Math.round(W*.115),a,Math.round(W*.89),b,z),6)).split('\n').map(sp).filter(Boolean),at=x=>r.at[x],ix=re=>l.findIndex((x,k)=>k>=i&&re.test(x));
+  const a1=ix(/診断名|特定疾病または/),a2=ix(/症状として|安定.*不安定/),a3=ix(/直接の.{1,3}因となっている.*(?:経|治療)/),a4=ix(/特別な医療/),z1=ix(/^5?\.?特記すべき事項|要介護認定及び|医学的なご?意見等/),z2=ix(/結果の情報提供/);
+  const dx=[];if(a1>=0&&a2>a1){for(let k=a1+1;k<a2;k++)if(/発症|^[1-3<]/.test(l[k])){const [y0,y1]=at(k);{const rs=[];for(const z of [1.3,.75,1.6,1])rs.push(sp(await rec(w,ruleless(p,Math.round(W*.13),y0-10,Math.round(W*.57),y1+8,z),7)).replace(/^[^一-龥ァ-ヶ]*/,'').replace(/[\s.。、ー_-]+$/,''));dx.push(agree(rs).replace(/コレステロール.症/,'コレステロール血症'))}}
+    if(a3>a2&&a4>a3){const rs=[];for(const z of [1.3,.75,1.6]){step('主治医意見書の文章を読み取っています');rs.push(sp((await raw(at(a3)[1]+6,at(a4)[0]-10,z)).filter(x=>!/影響のあった|最近.{0,6}概ね/.test(x)).join('')))}const tx=[agree(rs)];body=['診断名',...dx.map((x,k)=>`${k+1}. ${x.replace(/^[^一-龥ァ-ヶ]*/,'')}`),...l.slice(a2,a3),'経過・治療内容',tx.join(''),...l.slice(a4)]}
+    else body=['診断名',...dx.map((x,k)=>`${k+1}. ${x.replace(/^[^一-龥ァ-ヶ]*/,'')}`),...l.slice(a2)]}
+  if(z1>=0&&z2>z1){const tx=(await raw(at(z1)[0]-6,at(z2)[0]-8)).filter(x=>!/医学的な|記載して|記載し|意見を求め|診断書|結構です|写しを|特に、?介護|影響を及ぼす|情報提供書|特記すべき事項/.test(x));const k=body.findIndex(x=>x===l[z1]);if(k>=0)body=[...body.slice(0,k),'特記すべき事項',...tx]}
+  else if(z2>=0){const k=body.findIndex(x=>x===l[z2]);if(k>=0)body=body.slice(0,k)}
+  /* 身長・体重は枠の中の数字。枠線と重なるので別に読む */
+  const hi=r.lines.findIndex(x=>/利き|体重の変化|過去6/.test(sp(x)));if(hi>=0){const cy=(r.at[hi][0]+r.at[hi][1])/2,bx=numBoxes(p,Math.round(W*.2),Math.round(cy-H*.014),Math.round(W*.65),Math.round(cy+H*.014));
+    for(const [k,b] of bx.slice(0,2).entries()){const t=n2(await rec(w,crop(p,...b,1.4),7,{tessedit_char_whitelist:'0123456789.'})),v=/(\d{2,3}(?:\.\d)?)/.exec(t);if(!v)continue;if(k===0&&+v[1]>=100&&+v[1]<=200)body.push(`身長 = ${v[1]} cm`);if(k===1&&+v[1]>=20&&+v[1]<=150)body.push(`体重 = ${v[1]} kg`)}}
+  while(body.length&&/^[^☑□0-9]{0,6}$/.test(body[body.length-1]))body.pop();
+  return {t:'［様式］主治医意見書\n'+body.join('\n'),m}}
+async function readForms(page,w,step){const p=await render(page);try{return await sheet(p,w,step)||await notes(p,w,step)||await opinion(p,w,step)}finally{p.cv.width=p.cv.height=1}}
+Object.assign(N,{readForms,sheet,notes,opinion,vote,sp,prose,roman,rdate,level});
+})();
+</script>
+
 <!-- ===== 追加：認定情報提供書（認定調査票・主治医意見書など）の取り込み ===== -->
 <style id="nintei-addon-style">
 #ntModal{z-index:9500}
@@ -13000,24 +13228,24 @@ function norm(s){return String(s||'')
   /* スキャンで起きやすい読み違いと、マスの中での折り返し */
   .replace(/[ー-]部介/g,'一部介').replace(/介 ?\/ ?助/g,'介助').replace(/日常生活 ?\/ ?自立度/g,'日常生活自立度')}
 /* 選択肢は [書き方, アセスメントの値, 注意書き] を調査票の番号順に並べる */
-const GRIP=[['(?:つかまらないで|つかまらず|何にもつかまらないで)(?:でき(?:る|ます)|可)','つかまらないでできる'],['(?:何かに)?つかまれば(?:できる|可)','何かにつかまればできる'],['できない|不可','できない']];
+const GRIP=[['(?:つかまらないで|つかまらず|何にもつかまらないで)(?:でき(?:る|ます)|可)','つかまらないでできる'],['(?:何かに)?つかまれば(?:できる|可(?:能)?)','何かにつかまればできる'],['できない|不可','できない']];
 const HELP=[['介助されていない','自立','調査票は「介助されていない」'],['見守り等','見守り等'],['一部介助','一部介助'],['全介助','全介助']];
 const HELP3=[HELP[0],HELP[2],HELP[3]];
 const FREQ=[['ない','ない'],['時々ある','ときどきある'],['ある','ある']];
 const ITEMS=[
  ['rollover','寝返り',GRIP],['wakeUp','起き上がり',GRIP],
- ['sitting','座位保持',[['できる|可','できる'],['自分の?手?で支えれば(?:できる|可)','自分で支えればできる'],['支えてもらえれば(?:できる|可)','支えてもらえればできる'],['できない|不可','できない']]],
- ['standing','(?:両足での立位保持|両足での立位|両足立位)',[['支えなしで(?:できる|可)','支えなしでできる'],['(?:何か)?支えがあれば(?:できる|可)','何か支えがあればできる'],['できない|不可','できない']]],
+ ['sitting','座位保持',[['できる|可','できる'],['自分の?手?で支えれば(?:できる|可)','自分で支えればできる'],['支えてもらえれば(?:できる|可)|支えが必要','支えてもらえればできる'],['できない|不可','できない']]],
+ ['standing','(?:両足での立位保持|両足での立位|両足立位)',[['支えなしで(?:できる|可)','支えなしでできる'],['(?:何か)?支えがあれば(?:できる|可)|支えが必要','何か支えがあればできる'],['できない|不可','できない']]],
  ['walking','歩行',GRIP],['standUp','立ち上がり',GRIP],
  ['bathing','洗身',[...HELP3,['行っていない','その他（行っていない）']]],['nailCare','(?:つめ切り|爪切り)',HELP3],
- ['eyesight','視力',[['普通','普通'],['約?1m離れた[^|□☐☑■]{0,16}見える|1m先が見える','1m先が見える'],['目の前[^|□☐☑■]{0,16}見える','目の前が見える'],['ほ(?:とん)?ど?ん?ど?見えない','ほぼ見えない'],['見えているのか判断不能|判断不能','判断不能']]],
- ['hearing','聴力',[['普通(?!の声)','普通'],['(?:普通の声が)?やっと[聞聴](?:き取れる|こえる)','やっと聞こえる'],['(?:かなり)?大きな声なら[^|□☐☑■]{0,8}[聞聴]き取れる|大声が聞こえる','大声が聞こえる'],['ほとんど[聞聴]こ?えない','ほぼ聞こえない'],['[聞聴]こ?えているのか判断不能|判断不能','判断不能']]],
+ ['eyesight','視力',[['普通','普通'],['約?1m離れた[^|□☐☑■]{0,16}見える|1m先が見える','1m先が見える'],['目の前[^|□☐☑■]{0,16}見える','目の前が見える'],['ほ(?:とん)?ど?ん?ど?見え(?:ない|ず)','ほぼ見えない'],['見えているのか判断不能|判断不能','判断不能']]],
+ ['hearing','聴力',[['普通(?!の声)','普通'],['(?:普通の声が)?やっと[聞聴](?:き取れる|こえる)','やっと聞こえる'],['(?:かなり)?大きな声なら[^|□☐☑■]{0,8}[聞聴]き取れる|大声が聞こえる','大声が聞こえる'],['ほとんど[聞聴]こ?え(?:ない|ず)','ほぼ聞こえない'],['[聞聴]こ?えているのか判断不能|判断不能','判断不能']]],
  ['transfer','移乗',HELP],['indoorMove','移動',HELP],
  ['swallowing','嚥下',[['できる','できる'],['見守り等','見守り等'],['できない','できない']]],
  ['mealCare','食事摂取',HELP],['urination','排尿',HELP],['defecation','排便',HELP],
  ['oralCare','口腔清潔',HELP3],['faceWash','洗顔',HELP3],['hairCare','整髪',HELP3],
  ['_upper','上衣の着脱',HELP],['_lower','ズボン等の着脱',HELP],
- ['communication','意思の伝達',[['(?:調査対象者が意思を他者に)?(?:伝達)?できる','できる'],['時々(?:伝達)?できる','時々できる'],['ほとんど(?:伝達)?できない','ほぼ不可'],['(?:伝達)?できない','できない']]],
+ ['communication','意思の伝達',[['(?:調査対象者が意思を他者に)?(?:伝達)?できる','できる'],['時々(?:伝達)?できる','時々できる'],['ほとんど(?:(?:伝達)?できない|不可)','ほぼ不可'],['(?:伝達)?できない','できない']]],
  ['wandering','徘徊',FREQ],
  ['persecutory','(?:物を盗られたなどと被害的になる|物を盗られたなどと被害的|被害的)',FREQ],['confabulation','(?:作話をする|作話)',FREQ],
  ['emotionalInstability','(?:泣いたり,?、?笑ったりして感情が不安定|感情が不安定)',FREQ],['dayNightReversal','昼夜(?:の)?逆転',FREQ],
@@ -13025,13 +13253,20 @@ const ITEMS=[
  ['wanderingOut','(?:「?家に帰る」?等と言い落ち着きがなく?)?一人で(?:外に)?出たがる',FREQ],['collecting','収集癖',FREQ],
  ['destroyingObjects','物や衣類を壊す',FREQ],['soliloquyLaughing','(?:独り言・独り笑い|独り言や独り笑い|独り言)',FREQ],['incoherentSpeech','話がまとまらない',FREQ],
  ['medicationManagement','薬の内服',HELP],['moneyManagement','金銭の?管理',HELP],
- ['decisionMaking','日常の意思決定',[['(?:特別な場合でも)?できる','特別な場合もできる'],['特別な場合を除いて(?:できる|可)','特別な場合を除いてできる'],['日常的に困難','日常的に困難'],['できない','できない']]],
+ ['decisionMaking','日常の意思決定',[['(?:特別な場合でも)?できる','特別な場合もできる'],['特別な場合を除いて(?:できる|可)|特別な場合以外可','特別な場合を除いてできる'],['日常的に困難','日常的に困難'],['できない','できない']]],
  ['shopping','買い?物',HELP],['cooking','簡単な調理',HELP]
 ];
 /* 反映先はないが、行の区切りとして使う見出し */
 const OTHERS='麻痺|拘縮|片足での立位|外出頻度|毎日の日課|生年月日|短期記憶|自分の名前|今の季節|場所の理解|外出すると戻れない|同じ話|落ち着きなし|ひどい物忘れ|自分勝手|集団への不適応|障害高齢者|認知症高齢者|寝たきり度';
 const NEXT=new RegExp('(?:[1-7]-\\d{1,2}(?!\\d)|(?:^|[^一-龥ぁ-んァ-ヶー])(?:'+ITEMS.map(i=>i[1]).join('|')+'|'+OTHERS+'))');
 const MARK='☑☒■●◉✓✔◎レ①②③④⑤⑥⑦⑧⑨',OPEN='□☐○◯';
+/* 様式に合わせて読んだページの見分け（nintei-reader が付ける1行目） */
+const formOf=pg=>(/^[［\[]様式[］\]](認定情報|認定調査の特記事項|主治医意見書)/.exec(pg.trim())||[])[1]||'';
+/* 主治医意見書のうち、はっきり読めたものだけ */
+function opinionFacts(pg,put,amb){let m;
+  if((m=/身長 = (\d+(?:\.\d+)?) ?cm/.exec(pg)))put('height',m[1],'',m[0]);if((m=/体重 = (\d+(?:\.\d+)?) ?kg/.exec(pg)))put('weight',m[1],'',m[0]);
+  for(const l of pg.split('\n')){if(/関節の痛み/.test(l)&&(/☑\W{0,3}関節の痛み/.test(l)||/☑\W{0,2}[軽中重]/.test(l)))put('pain','ある','主治医意見書の「関節の痛み」',l);
+    if(/現在の栄養状/.test(l)){if(/☑\W{0,2}良好/.test(l)&&!/☑\W{0,2}不良/.test(l))put('nutrition','良好','',l);else if(/☑\W{0,2}不良/.test(l)&&!/☑\W{0,2}良好/.test(l))put('nutrition','不良','',l);else amb.add('nutrition')}}}
 /* 1つの見出しのうしろから選択肢を1つに決める。決められないときは null（推測しない） */
 function choose(tail,opts){const hit=[];
   opts.forEach((o,k)=>{const re=new RegExp('(^|[\\s|:;,.)\\]\\[(/・／、0-9'+MARK+OPEN+'])(?:'+o[0]+')(?=$|[^一-龥ぁ-んァ-ヶー])','g');let m;
@@ -13053,13 +13288,16 @@ const LEVEL=[...[1,2].map(n=>['要支援 ?'+n,'要支援'+'１２'[n-1]]),...[1,
 function parse(text){const got={},put=(id,v,note,ev)=>{(got[id]=got[id]||[]).push({v,note,ev:ev.replace(/[|\s　]+/g,' ').trim().slice(0,40)})},amb=new Set(),miss=new Set();
   const pages=norm(text).split(/《\d+ページ目》/);
   for(const pg of pages){const isD=/主治医意見書/.test(pg),isE=/認定調査|基本調査|概況調査/.test(pg),pageSrc=isD&&!isE?'Doctor':isE&&!isD?'Exam':'';
-    for(const line of pg.split('\n')){
+    const form=formOf(pg);if(form==='主治医意見書'){opinionFacts(pg,put,amb);continue}
+    for(let line of pg.split('\n')){
       if(!line.trim())continue;
+      /* 様式から読んだ行は「番号 見出し | 選択 | 文章や注記」。選択だけを見る */
+      let blank=false;if(form&&/^[1-7]-\d/.test(line)){const c=line.split('|');blank=/空欄/.test(c[2]||'');line=c[0]+'|'+(c[1]||'')}
       /* 基本調査の選択項目。文章（特記事項）は読み違えるので対象にしない */
       if(!/。/.test(line))for(const [id,lab,opts] of ITEMS){const m=new RegExp('(^|[^一-龥ぁ-んァ-ヶー])(?:'+lab+')(?:について|\\([^)]*\\))?').exec(line);if(!m)continue;
         let tail=line.slice(m.index+m[0].length);const nx=NEXT.exec(tail);if(nx)tail=tail.slice(0,nx.index);if(tail.length>220)continue;
         const c=choose(tail,opts);if(!c){if(line.includes('|'))miss.add(id);continue}if(c.many){amb.add(id);continue}
-        put(id,opts[c.k][1],[opts[c.k][2],c.num?`番号「${c.num}」から変換`:''].filter(Boolean).join('／'),m[0]+tail)}
+        put(id,opts[c.k][1],[opts[c.k][2],c.num?`番号「${c.num}」から変換`:'',blank?'結果の欄が空欄（この様式では、できる・介助なし・ない などの意味）':''].filter(Boolean).join('／'),m[0]+tail)}
       /* 日常生活自立度 */
       for(const [base,lab,opts] of [['disabilityIndependence','(?:障害高齢者の?(?:日常生活)?自立度|寝たきり度)',DIS],['dementiaIndependence','認知症高齢者の?(?:日常生活)?自立度',DEM]]){
         const m=new RegExp(lab+'(?:\\([^)]*\\))?').exec(line);if(!m)continue;let tail=line.slice(m.index+m[0].length);const nx=/障害高齢者|認知症高齢者|寝たきり度/.exec(tail);if(nx)tail=tail.slice(0,nx.index);
@@ -13097,18 +13335,67 @@ function hide(raw){let t=raw;
   return t.replace(/((?:医療機関名|病院名|施設名|事業所名|所属機関|記入者|調査員|医師)(?:氏名|名)?[ 　]*[:：|][ 　]*)([^\s　|\n]{2,30})/g,'$1〇〇')}
 const flat=s=>String(s||'').replace(/[\s　]+/g,'');
 /* 別の方の書類を取り込んでいないか */
-function mismatch(a,raw,ins){const b=a.basic||{},w=[];const mine=flat(norm(b.insuredNo));
+function mismatch(a,raw,ins,read){const b=a.basic||{},w=[];const mine=flat(norm(b.insuredNo));
   if(ins&&mine&&mine!==ins)w.push('被保険者番号が、アセスメントの番号と違います。');
-  const nm=flat(b.name),ns=namesIn(raw);if(nm&&ns.length&&!flat(raw).includes(nm))w.push('書類に、アセスメントの利用者氏名が見つかりません。');
+  const nm=flat(b.name),ns=namesIn(raw);if(nm&&(ns.length||read)&&!flat(raw).includes(nm)&&!(ins&&ins===mine))w.push('書類に、アセスメントの利用者氏名が見つかりません。');
   return w}
 
 /* ==== 3. 反映 ==== */
+/* 特記事項の文章を入れる欄（AIなし） */
+const NOTEMAP={adlNotes:'1-1 1-2 1-3 1-4 1-5 1-6 1-7 1-8 1-9 2-1 2-2',excretionNotes:'2-5 2-6',cleanlinessNotes:'1-10 1-11 2-8 2-9 2-10 2-11',oralNotes:'2-7',mealNotes:'2-3 2-4',iadlNotes:'5-1 5-2 5-5 5-6',communicationNotes:'1-12 1-13 3-1',cognitionNotes:'3-2 3-3 3-4 3-5 3-6 3-7 3-8 3-9 4-1 4-2 4-3 4-4 4-5 4-6 4-7 4-8 4-9 4-10 4-11 4-12 4-13 4-14 4-15 5-3 5-4 7-2',socialNotes:'2-12'};
+const FINE=/^(つかまらないでできる|支えなしでできる|できる|介助されていない|普通|ない|週1回以上|)$/;
+const NEEDCHECK='機械で読み取った文章です。誤字を直してから反映してください';
+const limitOf=f=>{try{const m=assessmentFieldMaxLength(f.id,f);if(m)return m}catch(e){}return f.type==='textarea'&&Number.isFinite(f.options)?f.options:300};
+/* 「…」を選択、という調査員向けの書き方を省く */
+const tidyNote=t=>t.replace(/^\s*\(?\d\s?-{0,2}\s?\d{1,2}\)\s*(?:[ごへと~～ー、・\s]{0,4}\(?\d\s?-{0,3}\s?\d{1,2}\)\s*)*/,'').replace(/同様で、?「[^」]{1,16}」\s*を選択[。、]?/g,'同様。').replace(/(^|。)\s*「[^」]{1,16}」\s*を選択[。、]?/g,'$1').trim();
+function sentences(t,max){let o='';for(const s of t.match(/[^。]+。?/g)||[]){if((o+s).length>max)break;o+=s}return o||t.slice(0,max)}
+/* 空いている行にだけ足す表の欄 */
+const LISTS={
+  disease:{src:'health',label:'病名（主な症状・病歴）',group:'健康状態',ensure:ensureDiseaseData,rows:a=>a.health.diseaseHistory,used:r=>r.name||r.hospital||r.doctor||r.department,show:r=>[r.name,r.hospital].filter(Boolean).join('／'),make:l=>{const [n,h]=l.split('／');return {name:n.trim().slice(0,24),hospital:(h||'').trim().slice(0,24)}}},
+  medication:{src:'health',label:'服薬（薬剤名）',group:'健康状態',ensure:ensureMedicationData,rows:a=>a.health.medicationList,used:r=>r.pharmacyName||r.pharmacist||r.drug,show:r=>r.drug||r.pharmacyName,make:l=>({drug:l.trim().slice(0,76)})},
+  service:{src:'basic',label:'利用中のサービス',group:'基本情報',ensure:ensureServiceData,rows:a=>a.basic.serviceResources,used:r=>r.type||r.provider||r.frequency,show:r=>[isOtherValue(r.type)?String(r.type).replace(/^.*?[:：（(]/,'').replace(/[）)]$/,'')||'その他':r.type,r.provider,r.frequency].filter(Boolean).join('／'),make:l=>{const [t,q]=l.split('／').map(x=>x.trim());return {type:(OPTIONS.serviceType||[]).includes(t)?t:otherValue(t),frequency:(q||'').slice(0,20)}}}};
+function listRow(a,key,lines,note){const L0=LISTS[key];a[L0.src]=a[L0.src]||{};L0.ensure(a);const have=L0.rows(a).filter(L0.used),free=L0.rows(a).length-have.length,cur=have.map(L0.show).join('\n');
+  const fresh=lines.filter(l=>{const k=flat(l.split('／')[0]);return !have.some(r=>flat(L0.show(r)).includes(k)||flat(JSON.stringify(r)).includes(k))});if(!fresh.length||!free)return null;
+  const use=fresh.slice(0,free);return {f:{id:'_'+key,label:L0.label,group:L0.group,source:L0.src,list:key},cur,v:use.join('\n'),add:!!cur,edit:true,on:true,ev:'',note:[note,cur?'空いている行に足します':'',use.length<fresh.length?'行が足りない分は省いています':'',NEEDCHECK].filter(Boolean).join('／')}}
+function commitList(a,r){const L0=LISTS[r.f.list];L0.ensure(a);const rows=L0.rows(a);for(const l of r.v.split('\n').map(x=>x.trim()).filter(Boolean)){const t=rows.find(x=>!L0.used(x));if(!t)break;Object.assign(t,L0.make(l));if(r.f.list==='disease'&&t.hospital&&!rows.some(x=>x.primary))t.primary=true}}
+/* 「(2-7)～(2-9)」のように、まとめて書かれた文章の見出し */
+function labOf(id,lab,t){const m=/^\s*\(?(\d)\s?-{0,2}\s?(\d{1,2})\)([ごへと~～ー、・\s]{0,4})\(?(\d)\s?-{0,3}\s?(\d{1,2})\)/.exec(t);if(!m||!window.cpNR)return lab;const x=window.cpNR.SV.find(s=>s[0]===m[4]+'-'+m[5]);return x&&x[1]!==lab&&x[0]!==id?lab+(/[ごへ~～ー]/.test(m[3])?'～':'・')+x[1]:lab}
+/* 様式から読んだ文章を、特記の欄と表の候補にする */
+function textRows(a,fs){const out=[],items=[],K=mem.get(a)||{};let survey='',op='',alone=false;const svc=[];
+  for(const pg of a.nintei.text.split(/《\d+ページ目》/)){const f=formOf(pg);if(!f)continue;
+    if(f==='主治医意見書'){op+='\n'+pg;continue}
+    for(const l of pg.split('\n')){const c=l.split(' | '),id=/^\d-\d{1,2}/.exec(l);if(/^家族状況 \| 独居/.test(l))alone=true;if(/^利用中のサービス/.test(l)&&c[2])svc.push(c[1].replace(/^介護予防(?!認知症対応型共同)/,'').replace(/^福祉用具貸与$/,'福祉用具貸与/販売/住宅改修')+'／'+c[2]);
+      if(!/特記事項/.test(f)||!id)continue;const t=tidyNote(c.slice(2).join(' '));if(id[0]==='0-0'){survey=t;if(/独居/.test(t))alone=true}else if(t&&!/^該当なし/.test(t))items.push({id:id[0],lab:labOf(id[0],c[0].replace(/^\S+ /,''),c.slice(2).join(' ')),v:(c[1]||'').trim(),t})}}
+  const text=(id,v,ev,more)=>{const f=fs[id];if(!f||!v)return;const cur=V.curVal(a,f);out.push({f,cur,v,edit:true,max:limitOf(f),on:!cur,same:cur===v,ev,note:[more,NEEDCHECK].filter(Boolean).join('／')})};
+  if(survey)text('currentSituation','認定調査時：'+sentences(survey,limitOf(fs.currentSituation)-6),'特記事項「調査概況」');
+  for(const [fid,ids] of Object.entries(NOTEMAP)){const set=ids.split(' '),mine=items.filter(x=>set.includes(x.id));if(!mine.length||!fs[fid])continue;const max=limitOf(fs[fid])-7,pick=new Set();let n=0;
+    for(const x of [...mine].sort((p,q)=>(FINE.test(p.v)&&p.id!=='1-1'?1:0)-(FINE.test(q.v)&&q.id!=='1-1'?1:0))){const k=x.lab.length+x.t.length+3;if(n+k>max)continue;pick.add(x);n+=k}
+    if(!pick.size){const x=mine[0];x.t=sentences(x.t,max-x.lab.length-3);pick.add(x)}
+    const left=mine.filter(x=>!pick.has(x)).map(x=>x.lab);
+    text(fid,'認定調査時：\n'+mine.filter(x=>pick.has(x)).map(x=>`・${x.lab}：${x.t}`).join('\n'),'特記事項',left.length?`字数に入らないため省いた項目：${left.join('、')}`:'')}
+  if(op){const dx=[...op.matchAll(/^[1-4]\. ?(.+)$/gm)].map(m=>m[1]).filter(x=>/[一-龥]{2}/.test(x)&&!/医療|意見|状態/.test(x)).slice(0,4).map(x=>x.replace(/\s*発症年月日.*$/,'').replace(/[\s.。、ー-]+$/,''));
+    const cut=x=>{let o='';for(const p of x.split('、')){if((o?o+'、':'').length+p.length>24)break;o+=(o?'、':'')+p}return o||x.slice(0,24)};
+    /* 「骨粗鬆症」は字が潰れて読めないことが多い。似た病名でなければ補い、注記で知らせる */
+    let guess=false;for(let k=0;k<dx.length;k++)dx[k]=dx[k].split('、').map(x=>/^.?骨(?!粗鬆症)[^軟硬髄減折]{2}症$/.test(x)?(guess=true,'骨粗鬆症'):x).join('、');
+    const d=listRow(a,'disease',dx.map((x,i)=>cut(x)+(i===0&&K.hospital?'／'+K.hospital:'')),(guess?'「骨粗鬆症」は、はっきり読めなかった字からの推測です。元の書類で確かめてください／':'')+'「／」のうしろは病院名');if(d)out.push(d);
+    const tx=(/経過・治療内容\n([\s\S]+?)(?:\n|$)/.exec(op)||[])[1]||'',rx=/(?:内服|処方|服薬)(?:薬)?\s*[:：]?\s*((?:[ァ-ヶー0-9A-Za-z.]{3,}(?:錠|テープ)?[、,\s]*){2,})/.exec(tx);
+    if(rx){const L1=[''];for(const w of rx[1].split(/[、,\s]+/).filter(Boolean)){let q=L1[L1.length-1];if((q+'、'+w).length>76){L1.push(w)}else L1[L1.length-1]=q?q+'、'+w:w}const r=listRow(a,'medication',L1,'薬の名前は特に読み違えやすいので、お薬手帳などで確かめてください');if(r)out.push(r)}
+    const body=rx?tx.replace(rx[0],'').replace(/^[。、\s]+/,''):tx;if(body)text('healthNotes','主治医意見書：'+sentences(body,limitOf(fs.healthNotes)-8),'経過・治療内容',body.length>limitOf(fs.healthNotes)-8?'字数に入る所までです。続きは②の文章で見られます':'')}
+  if(svc.length){const r=listRow(a,'service',svc,'認定調査時の利用回数。事業所名は書類にありません');if(r)out.push(r)}
+  const one=(id,v,ev,note,on=true)=>{const f=fs[id];if(!f||!v)return;const cur=V.curVal(a,f);out.push({f,cur,v,on:on&&!cur,same:flat(cur)===flat(v),ev,note})};
+  if(alone)one('household','単身','家族状況「独居」');
+  one('gender',K.sex,'性別');one('name',K.name,'特記事項の氏名','文字の読み間違いに注意。姓と名の間は空いていません');one('birthDate',K.birth,'特記事項の生年月日');one('address',K.address,'主治医意見書の住所','文字の読み間違いに注意');one('phone',K.phone,'主治医意見書の電話番号');
+  one('certDate',K.judge,'審査日','審査会の日付です。認定年月日と違うことがあるので、確認してからチェックしてください',false);
+  return out}
 const NLABEL={disabilityIndependenceByExam:'障害自立度（認定調査票）',disabilityIndependenceByDoctor:'障害自立度（主治医意見書）',dementiaIndependenceByExam:'認知症自立度（認定調査票）',dementiaIndependenceByDoctor:'認知症自立度（主治医意見書）'};
 function allFields(){const o={};for(const src of Object.keys(FIELD_SECTIONS))for(const [group,list] of FIELD_SECTIONS[src])for(const f of list)o[f.id]={...f,source:src,group,nlabel:NLABEL[f.id]};return o}
 const mem=new WeakMap();  /* 番号・注意は画面を開いている間だけ持つ（保存ファイルに入れない） */
-function commitRows(a,pick){for(const r of pick){a[r.f.source]=a[r.f.source]||{};a[r.f.source][r.f.id]=r.v}V.touch(a);try{save()}catch(e){}render();draw()}
+function commitRows(a,pick){for(const r of pick){if(r.f.list){commitList(a,r);continue}a[r.f.source]=a[r.f.source]||{};a[r.f.source][r.f.id]=r.v}V.touch(a);try{save()}catch(e){}render();draw()}
 function directRows(a){const fs=allFields(),r=parse(a.nintei.text),k=mem.get(a)||{},rows=[];if(k.ins)r.found.insuredNo={v:k.ins,ev:'被保険者番号'};
   for(const id of Object.keys(fs)){const x=r.found[id];if(!x)continue;const f=fs[id],cur=V.curVal(a,f);rows.push({f,cur,v:x.v,note:x.note,ev:x.ev,on:!cur,same:cur===x.v})}
+  const have=new Set(rows.map(x=>x.f.id)),extra=textRows(a,fs).filter(x=>x.f.list||!have.has(x.f.id)),ord=Object.keys(fs);rows.push(...extra);
+  /* 項目の並びは画面と同じ順にする。表は同じ区分のうしろ */
+  const gi=g=>{const i=ord.findIndex(id=>fs[id].group===g);return i<0?999:i},pos=x=>x.f.list?gi(x.f.group)+900/1000:ord.indexOf(x.f.id);rows.sort((x,y)=>pos(x)-pos(y));
   return {rows,unclear:r.unclear.filter(id=>fs[id]).map(id=>V.labelOf(fs[id]))}}
 async function applyDirect(){const a=selectedAssessment();if(!a||!a.nintei)return;const rows=directRows(a).rows.filter(r=>!r.same);
   if(!rows.length){cpMsg('新しく反映できる項目はありません。');return}
@@ -13129,6 +13416,7 @@ function prompt(a){let g='';const lines=[];
 【ルール】
 - 書類に書かれた内容だけを使う。推測で埋めない。書類から判断できない項目は出力しない。
 - 機械で読み取った文字なので、誤字や乱れがありうる。「|」は表のマスの区切り、「／」はマスの中の改行、「〃」は上のマスの続きを表す。文脈から明らかな誤字だけ読み替える。
+- 「（空欄）」は、結果の欄が空欄だったという意味。値はすでに読み替えてある。「？」は機械で読み取れなかった所なので使わない。☑ は選ばれている、□ は選ばれていない印だが、読み違いもありうる。
 - チェック欄や○印のどれが選ばれているか分からない項目は出力せず、unclear に書く。
 - 認定調査の「介助されていない」は、選択肢の「自立」とする。ただし特記事項に、できていない・困っているという記載があれば、該当する特記の欄に書く。
 - 認定調査と主治医意見書の内容が食い違うときは、どちらかに決めず、特記の欄に「認定調査では…、主治医意見書では…」と両方書き、unclear にも挙げる。
@@ -13168,8 +13456,12 @@ async function applyAi(){const a=selectedAssessment();if(!a)return;const t=docum
 
 /* ==== 4. 読み込み ==== */
 let open=false,busy=null;
-function store(a,raw,info){const ins=parse(raw).found.insuredNo;let t=hide(raw);const cut=t.length>MAXCHAR;if(cut)t=t.slice(0,MAXCHAR);
-  a.nintei={text:t,...info};mem.set(a,{ins:ins?ins.v:'',warn:mismatch(a,raw,ins&&ins.v)});V.touch(a);try{save()}catch(e){}
+function store(a,raw,info,ms=[]){/* 番号・氏名など：保存せず、この画面を開いている間だけ使う */
+  const pick=k=>window.cpNR?window.cpNR.vote(ms.map(m=>m[k])):'',id={};for(const k of ['name','birth','judge','sex','hospital','phone','address'])id[k]=pick(k);
+  const ins=(pick('ins')&&{v:pick('ins')})||parse(raw).found.insuredNo;let t=hide(raw);
+  if(id.name){t=t.replace(new RegExp([...id.name].map(esc).join('[ 　]*'),'g'),'〇〇')}
+  t=t.replace(/[一-龥々ァ-ヶー]{1,12}(医院|病院|クリニック|診療所)/g,(m,x)=>/^(?:回|日|当|他|同|総合|入|通|大学|各|本|別の?)$/.test(m.slice(0,-x.length))?m:'〇〇'+x);const cut=t.length>MAXCHAR;if(cut)t=t.slice(0,MAXCHAR);
+  a.nintei={text:t,...info};mem.set(a,{...id,ins:ins?ins.v:'',warn:mismatch(a,raw+(id.name?'\n氏名 '+id.name:''),ins&&ins.v,id.name)});V.touch(a);try{save()}catch(e){}
   if(cut)cpMsg('内容が長いため、途中までを読み込みました。必要な部分が入っているか確認してください。')}
 async function load(file){if(!file||busy)return;const a=selectedAssessment();if(!a)return;
   if(!/\.pdf$/i.test(file.name)&&file.type!=='application/pdf'){cpMsg('PDFファイルを選んでください。');return}
@@ -13177,11 +13469,11 @@ async function load(file){if(!file||busy)return;const a=selectedAssessment();if(
   if(a.nintei&&!(await cpAsk('読み込み済みの認定情報を、このPDFの内容に置き換えます。よろしいですか？\n（反映済みの項目はそのまま残ります）')))return;
   const job=busy={msg:'準備しています…',p:0,cancel:false};draw();
   const step=(m,p)=>{if(job.cancel)throw new Error('cancel');job.msg=m;job.p=p;const e=document.getElementById('ntMsg'),b=document.getElementById('ntBar');if(e)e.textContent=m;if(b)b.value=p};
-  let r=null,err=null;try{r=await P.read(file,step,job,MAXPAGE)}catch(e){err=e}
+  let r=null,err=null;try{r=await P.read(file,step,job,MAXPAGE,window.cpNR&&{want:async pg=>{const t=(await pg.getTextContent()).items.map(i=>i.str||'').join('').replace(/\s/g,'');return t.length<30||/事務局用/.test(t)},read:window.cpNR.readForms})}catch(e){err=e}
   busy=null;
   if(err||!r.txt.trim()||selectedAssessment()!==a){draw();if(err&&err.message==='cancel'){toast('読み取りを中止しました。');return}if(err)console.warn(err);
     cpMsg(!err&&r.txt.trim()?'読み取り中に別のアセスメントに切り替わったため、読み込みを取りやめました。もう一度お試しください。':err&&err.name==='PasswordException'?'パスワードのかかったPDFは読み込めません。パスワードを外したPDFを選んでください。':err&&/import|fetch|network|load/i.test(err.message||'')?'読み取りに必要なデータを取得できませんでした。インターネットにつないで、もう一度お試しください。':'このPDFから文字を読み取れませんでした。別のPDFでお試しください。');return}
-  store(a,r.txt,{pages:r.pages,total:r.total,scan:r.scan});draw()}
+  store(a,r.txt,{pages:r.pages,total:r.total,scan:r.scan},r.info);draw()}
 
 /* ==== 5. 画面 ==== */
 const fileBtn=(l,sub)=>`<label class="iv-btn nt-file${sub?' sub':''}">${l}<input type="file" id="ntFile" accept=".pdf,application/pdf" aria-label="${l}"></label>`;
@@ -13196,7 +13488,7 @@ function body(a){const n=a.nintei;
     <p><b>✓ 読み込み済み${n.pages?`（${n.pages}ページ）`:''}</b></p>
     ${n.total>n.pages?`<div class="nt-warn">${n.total}ページのうち、先頭の${n.pages}ページだけを読み込みました。</div>`:''}
     ${n.scan?'<div class="nt-warn">スキャンしたPDFのため、読み間違いがあります。元の書類と見比べながら確認してください。</div>':''}
-    <div class="nt-step"><h5>① 選択項目をそのまま反映（AIなし）</h5><p>基本調査・自立度・認定期間などから <b>${d.rows.length}項目</b> を読み取りました。${d.rows.length&&!nw?'すべて反映済みです。':''}</p>
+    <div class="nt-step"><h5>① 読み取った内容をそのまま反映（AIなし）</h5><p>基本調査・自立度・認定期間・特記事項・病名などから <b>${d.rows.length}項目</b> を読み取りました。${d.rows.length&&!nw?'すべて反映済みです。':''}</p>
       ${d.unclear.length?`<div class="nt-warn">読み取れなかった項目：${d.unclear.map(E).join('、')}<br>元の書類を見て、手で入力してください。</div>`:''}
       <div class="nt-row"><button type="button" class="iv-btn" data-nt="direct" ${nw?'':'disabled'}>読み取った内容を確認して反映</button></div></div>
     <div class="nt-step"><h5>② 特記事項・主治医意見書の文章をAIで整理</h5>
